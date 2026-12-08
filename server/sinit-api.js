@@ -1733,18 +1733,29 @@ export function sinitApiRouter({ mustLogin, mustManager, requireFeature, events 
             : null;
         const rows = businessesWithStages()
             .filter((b) => (only ? only.has(b.id) : !b.hidden));
+        // השדות החופשיים (extra) שונים מעסק לעסק — אוספים את כל השמות שבשימוש
+        // כדי שלכל אחד תהיה עמודה קבועה בכל השורות, ולא עמודה שצצה באמצע הקובץ
+        const extraKeys = [];
+        for (const b of rows) {
+            for (const k of Object.keys(parseExtra(b))) {
+                if (k && !extraKeys.includes(k)) extraKeys.push(k);
+            }
+        }
         const data = rows.map((b) => {
+            const extra = parseExtra(b);
             const base = {
                 'שם העסק': b.name, 'מי פנתה': b.contacted_by || '',
                 'טלפון העסק': b.phone || '', 'דווח מהטלפון': b.reporter_phone || '', 'מייל': b.email || '',
                 'סטטוס': b.status, 'שלב נוכחי': b.current_stage || '', 'שלבים שהושלמו': `${b.stages_done}/${b.stages_total}`,
                 'מוצר': b.product || '', 'שווי': b.value_nis || '',
+                'איסוף': b.pickup || '', 'תוקף': b.validity || '', 'קישור ללוגו': b.logo_url || '',
                 'כתובת לשליחת הקטלוג': b.address || '', 'ביקש לאשר פרסום': b.wants_approval ? 'כן' : '',
                 'תגובה אחרונה': b.response || '',
                 'מס\' פנייה': b.contact_number || '', 'מס\' הודעה': b.message_number || '',
                 'מקור': b.source || '', 'מודגש': b.highlight ? 'כן' : '', 'נוצר': b.created_at,
             };
             for (const s of stages) base[s.name] = b.done_stage_ids.includes(s.id) ? '✔' : '';
+            for (const k of extraKeys) base[k] = extra[k] ?? '';
             return base;
         });
         const wb = utils.book_new();
