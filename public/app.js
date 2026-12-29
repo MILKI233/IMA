@@ -89,11 +89,12 @@ const NAV = {
   attendance: { icon: '⏱', label: 'שעות נוכחות', title: 'שעות נוכחות' },
   inventory: { icon: '◨', label: 'מלאי והשכרה', title: '', link: '/inventory.html' },
   campaign:  { icon: '🎗', label: 'קמפיין מכירה סינית', title: '', link: '/campaign.html' },
+  telemarketing: { icon: '☎', label: 'טלפנות', title: '', link: '/telemarketing.html' },
   ai:        { icon: '✦', label: 'עוזרת AI', title: 'עוזרת AI' },
   integrations: { icon: '⇆', label: 'חיבורים', title: 'חיבורים: מייל · ימות המשיח · AI · גיבוי' },
   admin:     { icon: '⚙', label: 'ניהול והרשאות', title: 'ניהול והרשאות' },
 };
-const NAV_ORDER = ['dashboard', 'today', 'week', 'periodic', 'calendar', 'problems', 'handover', 'messages', 'attendance', 'inventory', 'campaign', 'ai', 'integrations', 'admin'];
+const NAV_ORDER = ['dashboard', 'today', 'week', 'periodic', 'calendar', 'problems', 'handover', 'messages', 'attendance', 'inventory', 'campaign', 'telemarketing', 'ai', 'integrations', 'admin'];
 // פריטים שאינם לשימוש יומיומי — נאספים לקבוצה מתקפלת אחת בתחתית התפריט
 const ADMIN_NAV = ['integrations', 'admin'];
 const NAV_GROUP = { icon: '⚙️', label: 'ניהול' };
@@ -102,7 +103,7 @@ const NAV_GROUP_LS = 'gemach_nav_admin_open';
 /* ---------- דרגות ----------
    סדר היררכי אחד ויחיד. שינוי שם של דרגה נעשה כאן בלבד.
    שמות התפקיד עצמם מוצגים תמיד לפי מה שמגיע מהשרת. */
-const ROLE_ORDER = ['יוטי', 'מנהלת', 'מוקדנית', 'מתנדבת'];
+const ROLE_ORDER = ['יוטי', 'מנהלת', 'מוקדנית', 'מתנדבת', 'טלפנית'];
 const TOP_ROLE = ROLE_ORDER[0];
 // שמות היסטוריים של הדרגה העליונה — כדי שמסד נתונים ישן ימשיך לעבוד
 const TOP_ROLE_ALIASES = [TOP_ROLE, 'העובי', 'מנהלת ראשית', 'אהובי'];
@@ -234,6 +235,8 @@ function buildNav() {
   const nav = $('#side-nav');
   nav.innerHTML = '';
   const allowed = NAV_ORDER.filter((k) => (USER.features || []).includes(k));
+  // מי שכל האזורים שלה הם דפים נפרדים (למשל טלפנית) — עוברת ישר לדף שלה
+  if (allowed.length && allowed.every((k) => NAV[k].link)) { location.href = NAV[allowed[0]].link; return; }
   if (!TAB || !allowed.includes(TAB) || TAB === 'inventory' || TAB === 'campaign')
     TAB = allowed.find((k) => k !== 'inventory' && k !== 'campaign') || allowed[0];
 

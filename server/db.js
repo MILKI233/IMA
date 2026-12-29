@@ -447,13 +447,15 @@ export const FEATURES = [
   { key: 'campaign_hubs', label: 'קמפיין · הוספת מוקדים' },
   { key: 'campaign_settings', label: 'קמפיין · הגדרות ומיתוג' },
   { key: 'campaign_import', label: 'קמפיין · ייבוא מאקסל' },
+  { key: 'telemarketing', label: 'טלפנות · הלידים שלי' },
+  { key: 'telemarketing_manage', label: 'טלפנות · ניהול, ייבוא ושיוך לידים' },
   { key: 'ai', label: 'עוזרת AI' },
   { key: 'integrations', label: 'חיבורים (מייל/ימות/גיבוי)' },
   { key: 'admin', label: 'ניהול והרשאות' },
 ];
 export const FEATURE_KEYS = FEATURES.map((f) => f.key);
 // היררכיית הדרגות מלמעלה למטה.
-export const ROLE_ORDER = [TOP_ROLE, 'מנהלת', 'מוקדנית', 'מתנדבת'];
+export const ROLE_ORDER = [TOP_ROLE, 'מנהלת', 'מוקדנית', 'מתנדבת', 'טלפנית'];
 // שם קודם לדרגת "מוקדנית" — לצורך מיגרציה של התקנות ותיקות
 export const SHIFT_ROLE_LEGACY = 'אחמ"שית';
 export const ROLES = ROLE_ORDER;
@@ -488,6 +490,8 @@ const PERM_DEFAULTS = {
   'מנהלת': MANAGER_DEFAULTS,
   'מוקדנית': ['today', 'week', 'periodic', 'calendar', 'problems', 'handover', 'messages', 'attendance', 'inventory', 'campaign', 'ai'],
   'מתנדבת': ['today', 'messages', 'attendance'],
+  // טלפנית מכירה סינית — נכנסת ישר לדף הלידים שלה
+  'טלפנית': ['telemarketing'],
 };
 
 if (db.prepare('SELECT COUNT(*) c FROM role_permissions').get().c === 0) {

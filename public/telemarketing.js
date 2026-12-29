@@ -1,0 +1,447 @@
+// דף הטלפנות — טלפנית רואה רק את הלידים שלה; ניהול רואה הכל, מייבא ומשייך.
+let USER = JSON.parse(localStorage.getItem('gemach_user') || 'null');
+let META = null;
+let LEADS = [];
+const SELECTED = new Set();
+let STATUS_FILTER = '';
+let CURRENT = null;      // הליד הפתוח בכרטיס
+let IMPORT_DATA = null;  // הקובץ בבסיס 64 בין התצוגה המקדימה לייבוא
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const WHO = ['היא עצמה', 'הבעל', 'בן / בת', 'קרובת משפחה', 'לא ענו'];
+
+async function api(path, opts = {}) {
+    const res = await fetch(path, {
+        ...opts,
+        headers: { 'Content-Type': 'application/json', 'x-user-id': USER ? USER.id : '', ...(opts.headers || {}) },
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) { localStorage.removeItem('gemach_user'); location.reload(); }
+    if (!res.ok) throw new Error(data.error || 'שגיאה');
+    return data;
+}
+
+// "2026-12-29 14:30" → "29/12 14:30"
+function fmt(dt, withTime = true) {
+    if (!dt) return '';
+    const m = String(dt).match(/^(\d{4})-(\d{2})-(\d{2})[ T]?(\d{2}:\d{2})?/);
+    if (!m) return dt;
+    return `${m[3]}/${m[2]}` + (withTime && m[4] && m[4] !== '00:00' ? ` ${m[4]}` : '');
+}
+const nowLocal = () => {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const toInput = (dt) => (dt ? String(dt).replace(' ', 'T').slice(0, 16) : '');
+const statusById = (id) => META.statuses.find((s) => s.id === id);
+
+/* ---------- כניסה ---------- */
+function initLogin() {
+    const go = async () => {
+        const code = $('#login-code').value.trim();
+        $('#login-error').textContent = '';
+        try {
+            const res = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+            const u = await res.json();
+            if (!res.ok) throw new Error(u.error || 'קוד שגוי');
+            if (!(u.features || []).includes('telemarketing')) throw new Error('לקוד הזה אין הרשאה לטלפנות. אפשר לבקש מהמנהלת.');
+            USER = u;
+            localStorage.setItem('gemach_user', JSON.stringify(u));
+            start();
+        } catch (e) { $('#login-error').textContent = e.message; }
+    };
+    $('#login-btn').onclick = go;
+    $('#login-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+}
+
+async function start() {
+    try { META = await api('/api/tm/meta'); }
+    catch (e) { $('#login-screen').classList.remove('hidden'); $('#login-error').textContent = e.message; return; }
+    $('#login-screen').classList.add('hidden');
+    $('#app').classList.remove('hidden');
+    document.body.classList.toggle('not-mgr', !META.canManage);
+    $('#helloLine').textContent = META.canManage ? `שלום ${META.me.name} · ניהול הטלפנות` : `שלום ${META.me.name} · הלידים שלך`;
+    // טלפנית בלבד אינה צריכה את מערכת המשימות
+    if ((USER.features || []).length === 1) $('#backLink').style.display = 'none';
+    const b = META.brand || {};
+    const root = document.documentElement.style;
+    if (b.campaign_brand_primary) root.setProperty('--c-rose', b.campaign_brand_primary);
+    if (b.campaign_brand_accent) root.setProperty('--c-raspberry', b.campaign_brand_accent);
+    if (b.campaign_brand_dark) root.setProperty('--c-dark', b.campaign_brand_dark);
+    if (b.campaign_brand_logo) { $('#brandLogo').src = b.campaign_brand_logo; $('#brandLogo').style.display = 'block'; }
+    fillSelects();
+    loadLeads();
+}
+
+function fillSelects() {
+    const groups = META.groups.filter((g) => g.active);
+    const statuses = META.statuses.filter((s) => s.active);
+    const opt = (v, t) => `<option value="${v}">${esc(t)}</option>`;
+    $('#fGroup').innerHTML = opt('', 'כל הקבוצות') + groups.map((g) => opt(g.id, g.name)).join('') + opt('none', '— בלי קבוצה —');
+    $('#fAssigned').innerHTML = opt('', 'כל הטלפניות') + opt('none', '— לא משויכים —') + META.telephonists.map((u) => opt(u.id, u.name)).join('');
+    $('#bulkUser').innerHTML = opt('', 'שיוך לטלפנית…') + META.telephonists.map((u) => opt(u.id, u.name)).join('') + opt('__split', 'חלוקה שווה בין כולן') + opt('__none', 'ביטול שיוך');
+    $('#bulkGroup').innerHTML = opt('', 'שיוך לקבוצה…') + groups.map((g) => opt(g.id, g.name)).join('') + opt('__none', 'בלי קבוצה');
+    $('#bulkStatus').innerHTML = opt('', 'שינוי סטטוס…') + statuses.map((s) => opt(s.id, s.name)).join('');
+    $('#cfStatus').innerHTML = statuses.map((s) => opt(s.id, s.name)).join('');
+    $('#impGroup').innerHTML = opt('', '— בלי קבוצה —') + groups.map((g) => opt(g.id, g.name)).join('');
+}
+
+/* ---------- רשימת לידים ---------- */
+function query() {
+    const p = new URLSearchParams();
+    if ($('#fQ').value.trim()) p.set('q', $('#fQ').value.trim());
+    if ($('#fGroup').value) p.set('group', $('#fGroup').value);
+    if (META.canManage && $('#fAssigned').value) p.set('assigned', $('#fAssigned').value);
+    if ($('#fDue').checked) p.set('due', '1');
+    if (STATUS_FILTER) p.set('status', STATUS_FILTER);
+    else if ($('#fOpen').checked) p.set('open', '1');
+    return p.toString();
+}
+
+async function loadLeads() {
+    const data = await api('/api/tm/leads?' + query());
+    LEADS = data.rows;
+    for (const id of [...SELECTED]) if (!LEADS.some((l) => l.id === id)) SELECTED.delete(id);
+    renderChips(data.counts, data.total);
+    renderLeads();
+}
+
+function renderChips(counts, total) {
+    const c = Object.fromEntries(counts.map((x) => [x.status_id, x.c]));
+    const chips = [`<button class="tm-chip ${STATUS_FILTER ? '' : 'on'}" data-st="">הכל <b>${total}</b></button>`];
+    for (const s of META.statuses) {
+        if (!s.active && !c[s.id]) continue;
+        chips.push(`<button class="tm-chip ${String(STATUS_FILTER) === String(s.id) ? 'on' : ''}" data-st="${s.id}">
+            <span class="dot" style="background:${esc(s.color)}"></span>${esc(s.name)} <b>${c[s.id] || 0}</b></button>`);
+    }
+    $('#statusChips').innerHTML = chips.join('');
+    $('#statusChips').querySelectorAll('.tm-chip').forEach((b) => b.onclick = () => { STATUS_FILTER = b.dataset.st; loadLeads(); });
+}
+
+function renderLeads() {
+    const now = nowLocal();
+    $('#leadRows').innerHTML = LEADS.map((l) => {
+        const due = l.next_call_at && l.next_call_at <= now && !l.is_closed;
+        return `<tr data-id="${l.id}" class="${due ? 'due' : ''} ${l.is_closed ? 'closed' : ''}">
+            <td class="mgr-only"><input type="checkbox" class="sel" ${SELECTED.has(l.id) ? 'checked' : ''}></td>
+            <td class="nm">${esc(l.name || '—')}${l.city ? `<div class="hint">${esc(l.city)}</div>` : ''}</td>
+            <td>${l.phone ? `<a class="tel" href="tel:${esc(l.phone_norm || l.phone)}">${esc(l.phone)}</a>` : ''}</td>
+            <td>${esc(l.group_name || '')}</td>
+            <td>${l.status_name ? `<span class="st-pill" style="background:${esc(l.status_color)}">${esc(l.status_name)}</span>` : ''}</td>
+            <td class="mgr-only">${esc(l.assigned_name || '—')}</td>
+            <td>${l.call_count || ''}</td>
+            <td>${fmt(l.last_call_at)}</td>
+            <td>${due ? '⏰ ' : ''}${fmt(l.next_call_at)}</td>
+        </tr>`;
+    }).join('');
+    const empty = $('#leadsEmpty');
+    empty.classList.toggle('hidden', LEADS.length > 0);
+    empty.textContent = META.canManage ? 'אין לידים שמתאימים לסינון. אפשר לייבא קובץ בלשונית "ייבוא אקסל".' : 'אין כרגע לידים שמשויכים אלייך בסינון הזה.';
+    $('#leadRows').querySelectorAll('tr').forEach((tr) => {
+        tr.onclick = (e) => {
+            if (e.target.closest('a.tel')) return;
+            if (e.target.classList.contains('sel')) {
+                const id = Number(tr.dataset.id);
+                e.target.checked ? SELECTED.add(id) : SELECTED.delete(id);
+                updateBulk();
+                return;
+            }
+            openLead(Number(tr.dataset.id));
+        };
+    });
+    $('#selAll').checked = LEADS.length > 0 && LEADS.every((l) => SELECTED.has(l.id));
+    updateBulk();
+}
+
+function updateBulk() {
+    $('#bulkBar').classList.toggle('hidden', !SELECTED.size);
+    $('#bulkCount').textContent = `${SELECTED.size} נבחרו`;
+}
+
+/* ---------- כרטיס ליד ---------- */
+const FIELD_DEFS = [
+    ['name', 'שם'], ['phone', 'טלפון'], ['phone2', 'טלפון נוסף'], ['email', 'מייל'], ['city', 'עיר'], ['address', 'כתובת'],
+];
+
+async function openLead(id) {
+    const { lead, calls } = await api('/api/tm/leads/' + id);
+    CURRENT = lead;
+    $('#lmTitle').textContent = lead.name || lead.phone || 'ליד';
+    const dial = $('#lmDial');
+    dial.style.display = lead.phone ? '' : 'none';
+    dial.href = 'tel:' + (lead.phone_norm || lead.phone || '');
+    dial.querySelector('span').textContent = lead.phone || '';
+    const st = statusById(lead.status_id);
+    $('#lmStatusBadge').textContent = st ? st.name : '';
+    $('#lmStatusBadge').style.cssText = st ? `background:${st.color};color:#fff` : '';
+    $('#lmMeta').textContent = [lead.call_count ? `${lead.call_count} שיחות` : 'עוד לא היו שיחות', lead.last_call_at ? `אחרונה ${fmt(lead.last_call_at)}` : ''].filter(Boolean).join(' · ');
+
+    const groups = META.groups.filter((g) => g.active || g.id === lead.group_id);
+    const selGroup = `<select data-f="group_id"><option value="">— בלי קבוצה —</option>${groups.map((g) =>
+        `<option value="${g.id}" ${g.id === lead.group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>`;
+    const selUser = META.canManage
+        ? `<label class="biz-field"><span>טלפנית אחראית</span><select data-f="assigned_user_id"><option value="">— לא משויך —</option>${META.telephonists.map((u) =>
+            `<option value="${u.id}" ${u.id === lead.assigned_user_id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></label>`
+        : `<label class="biz-field"><span>טלפנית אחראית</span><input value="${esc(lead.assigned_name || '')}" disabled></label>`;
+    $('#lmFields').innerHTML = FIELD_DEFS.map(([k, label]) =>
+        `<label class="biz-field"><span>${label}</span><input data-f="${k}" value="${esc(lead[k] || '')}"></label>`).join('') +
+        `<label class="biz-field"><span>קבוצה</span>${selGroup}</label>` + selUser +
+        `<label class="biz-field wide"><span>הערות קבועות על הליד</span><input data-f="notes" value="${esc(lead.notes || '')}"></label>`;
+    $('#lmFields').querySelectorAll('[data-f]').forEach((inp) => {
+        inp.addEventListener('change', async () => {
+            try {
+                const r = await api('/api/tm/leads/' + lead.id, { method: 'PATCH', body: { [inp.dataset.f]: inp.value } });
+                CURRENT = r.lead;
+                inp.style.outline = '2px solid #2e8b57';
+                setTimeout(() => (inp.style.outline = ''), 900);
+                loadLeads();
+            } catch (e) { alert(e.message); }
+        });
+    });
+    const extra = JSON.parse(lead.extra || '{}');
+    const keys = Object.keys(extra);
+    $('#lmExtra').innerHTML = keys.length
+        ? `<div class="tm-extra"><b>פרטים נוספים מהאקסל</b>${keys.map((k) => `<div><span>${esc(k)}:</span> ${esc(extra[k])}</div>`).join('')}</div>` : '';
+
+    // טופס שיחה — מתאפס בכל פתיחה
+    $('#cfWho').innerHTML = WHO.map((w) => `<button type="button">${esc(w)}</button>`).join('');
+    $('#cfWho').querySelectorAll('button').forEach((b) => b.onclick = () => {
+        const on = !b.classList.contains('on');
+        $('#cfWho').querySelectorAll('button').forEach((x) => x.classList.remove('on'));
+        if (on) { b.classList.add('on'); $('#cfWhoOther').value = ''; }
+        if (on && b.textContent === 'לא ענו') {
+            const na = META.statuses.find((s) => s.active && s.name.includes('לא ענ'));
+            if (na) $('#cfStatus').value = na.id;
+        }
+    });
+    $('#cfWhoOther').value = '';
+    $('#cfSummary').value = '';
+    $('#cfStatus').value = lead.status_id || '';
+    $('#cfNext').value = toInput(lead.next_call_at);
+    $('#cfErr').textContent = '';
+    $('#cfQuick').innerHTML = [['מחר', 1], ['בעוד 3 ימים', 3], ['בשבוע הבא', 7], ['בלי', 0]]
+        .map(([t, d]) => `<button type="button" data-d="${d}">${t}</button>`).join('');
+    $('#cfQuick').querySelectorAll('button').forEach((b) => b.onclick = () => {
+        const d = Number(b.dataset.d);
+        if (!d) { $('#cfNext').value = ''; return; }
+        const t = new Date(); t.setDate(t.getDate() + d); t.setHours(10, 0, 0, 0);
+        const p = (n) => String(n).padStart(2, '0');
+        $('#cfNext').value = `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}T10:00`;
+    });
+
+    $('#lmCalls').innerHTML = calls.length ? calls.map((c) => `
+        <div class="tm-callitem">
+            <div class="meta">
+                <b>${esc(c.user_name || '')}</b><span>${fmt(c.created_at)}</span>
+                ${c.spoke_with ? `<span>דיברה עם: ${esc(c.spoke_with)}</span>` : ''}
+                ${c.after_name ? `<span class="st-pill" style="background:${esc(c.after_color)}">${esc(c.after_name)}</span>` : ''}
+                ${c.next_call_at ? `<span>לחזור: ${fmt(c.next_call_at)}</span>` : ''}
+            </div>
+            ${c.summary ? `<div class="txt">${esc(c.summary)}</div>` : ''}
+            ${(META.canManage || c.user_id === META.me.id) ? `<button class="del" data-id="${c.id}">מחיקה</button>` : ''}
+        </div>`).join('') : '<div class="empty">עוד לא תועדו שיחות עם הליד הזה.</div>';
+    $('#lmCalls').querySelectorAll('.del').forEach((b) => b.onclick = async () => {
+        if (!confirm('למחוק את תיעוד השיחה?')) return;
+        await api('/api/tm/calls/' + b.dataset.id, { method: 'DELETE' });
+        openLead(lead.id); loadLeads();
+    });
+    $('#leadModal').classList.remove('hidden');
+    setTimeout(() => $('#cfSummary').focus(), 50);
+}
+
+async function saveCall() {
+    const who = $('#cfWhoOther').value.trim() || $('#cfWho .on')?.textContent || '';
+    try {
+        await api(`/api/tm/leads/${CURRENT.id}/calls`, {
+            method: 'POST',
+            body: { spoke_with: who, summary: $('#cfSummary').value, status_id: $('#cfStatus').value, next_call_at: $('#cfNext').value },
+        });
+        await loadLeads();
+        openLead(CURRENT.id);
+    } catch (e) { $('#cfErr').textContent = e.message; }
+}
+
+/* ---------- ייבוא ---------- */
+function readFileB64(file) {
+    return new Promise((ok, bad) => {
+        const r = new FileReader();
+        r.onload = () => ok(String(r.result).split(',')[1]);
+        r.onerror = bad;
+        r.readAsDataURL(file);
+    });
+}
+
+async function previewImport() {
+    const f = $('#impFile').files[0];
+    $('#impResult').classList.add('hidden');
+    if (!f) return;
+    try {
+        IMPORT_DATA = await readFileB64(f);
+        const p = await api('/api/tm/import/preview', { method: 'POST', body: { data: IMPORT_DATA } });
+        $('#impInfo').textContent = `נמצאו ${p.total} שורות ו-${p.headers.length} עמודות. בדקי שהעמודות שויכו נכון:`;
+        $('#impMap').innerHTML = META.fields.map((fd) => `<label>${fd.label}
+            <select data-k="${fd.key}"><option value="">— אין —</option>${p.headers.map((h) =>
+                `<option ${p.mapping[fd.key] === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select></label>`).join('');
+        $('#impUsers').innerHTML = META.telephonists.map((u) =>
+            `<label class="tm-check"><input type="checkbox" value="${u.id}"> ${esc(u.name)}</label>`).join('') || '<span class="hint">אין עדיין טלפניות במערכת</span>';
+        $('#impSample').innerHTML = `<thead><tr>${p.headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>` +
+            `<tbody>${p.sample.map((r) => `<tr>${p.headers.map((h) => `<td>${esc(r[h])}</td>`).join('')}</tr>`).join('')}</tbody>`;
+        $('#impStep2').classList.remove('hidden');
+    } catch (e) { alert(e.message); }
+}
+
+async function commitImport() {
+    const mapping = {};
+    $('#impMap').querySelectorAll('select').forEach((s) => { if (s.value) mapping[s.dataset.k] = s.value; });
+    const user_ids = [...$('#impUsers').querySelectorAll('input:checked')].map((i) => Number(i.value));
+    $('#impCommit').disabled = true;
+    try {
+        const r = await api('/api/tm/import/commit', {
+            method: 'POST',
+            body: { data: IMPORT_DATA, mapping, group_id: $('#impGroup').value, user_ids, filename: $('#impFile').files[0]?.name },
+        });
+        $('#impResult').innerHTML = `✔ הייבוא הסתיים: <b>${r.added}</b> לידים חדשים, <b>${r.updated}</b> לידים קיימים הושלמו, ${r.skipped} שורות דולגו (ריקות או כפולות) מתוך ${r.total}.` +
+            (user_ids.length ? `<br>הלידים החדשים חולקו בין ${user_ids.length} טלפניות.` : '') +
+            (r.unknownGroup ? `<br>⚠ ב-${r.unknownGroup} שורות הקבוצה בקובץ לא מוכרת (${r.unknownGroupNames.map(esc).join(', ')}) — הן קיבלו את קבוצת ברירת המחדל. אפשר להוסיף את הקבוצה בלשונית "קבוצות וסטטוסים" ולייבא שוב.` : '');
+        $('#impResult').classList.remove('hidden');
+        $('#impStep2').classList.add('hidden');
+        $('#impFile').value = '';
+        IMPORT_DATA = null;
+        loadImports();
+        loadLeads();
+    } catch (e) { alert(e.message); }
+    $('#impCommit').disabled = false;
+}
+
+async function loadImports() {
+    const rows = await api('/api/tm/imports');
+    $('#impHistory').innerHTML = rows.length ? `<thead><tr><th>מתי</th><th>קובץ</th><th>מי</th><th>חדשים</th><th>הושלמו</th><th>דולגו</th></tr></thead><tbody>` +
+        rows.map((r) => `<tr><td>${fmt(r.created_at)}</td><td>${esc(r.filename || '')}</td><td>${esc(r.by_user || '')}</td><td>${r.added}</td><td>${r.updated}</td><td>${r.skipped}</td></tr>`).join('') + '</tbody>'
+        : '<tr><td class="empty">עוד לא היו ייבואים</td></tr>';
+}
+
+/* ---------- סיכום ---------- */
+async function loadSummary() {
+    const s = await api('/api/tm/summary');
+    const total = s.byStatus.reduce((a, x) => a + x.c, 0);
+    $('#sumStats').innerHTML = `<div class="stat-card"><div class="stat-num">${total}</div><div class="stat-label">לידים</div></div>` +
+        `<div class="stat-card ${s.unassigned ? 'alert' : ''}"><div class="stat-num">${s.unassigned}</div><div class="stat-label">לא משויכים</div></div>` +
+        s.byStatus.map((x) => `<div class="stat-card"><div class="stat-num" style="color:${esc(x.color)}">${x.c}</div><div class="stat-label">${esc(x.name)}</div></div>`).join('');
+    $('#sumTable').innerHTML = `<thead><tr><th>טלפנית</th><th>לידים</th><th>עוד לא נגעה</th><th>שיחות</th><th>שיחות היום</th><th>טופלו עד הסוף</th></tr></thead><tbody>` +
+        (s.rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${r.leads}</td><td>${r.untouched}</td><td>${r.calls}</td><td>${r.calls_today}</td><td>${r.closed}</td></tr>`).join('')
+            || '<tr><td colspan="6" class="empty">אין עדיין טלפניות. מוסיפים במסך "ניהול והרשאות" עם התפקיד "טלפנית".</td></tr>') + '</tbody>';
+    $('#sumGroups').innerHTML = s.byGroup.map((g) => `<div class="stat-card"><div class="stat-num">${g.c}</div><div class="stat-label">${esc(g.name)}</div></div>`).join('');
+}
+
+/* ---------- הגדרות ---------- */
+async function refreshMeta() { META = await api('/api/tm/meta'); fillSelects(); }
+
+function renderSettings() {
+    $('#groupList').innerHTML = META.groups.map((g) => `<div class="it ${g.active ? '' : 'off'}" data-id="${g.id}">
+        <input type="text" value="${esc(g.name)}" data-f="name">
+        <label class="tm-check"><input type="checkbox" data-f="active" ${g.active ? 'checked' : ''}> פעילה</label></div>`).join('');
+    $('#statusList').innerHTML = META.statuses.map((s) => `<div class="it ${s.active ? '' : 'off'}" data-id="${s.id}">
+        <input type="color" value="${esc(s.color)}" data-f="color">
+        <input type="text" value="${esc(s.name)}" data-f="name">
+        <label class="tm-check"><input type="checkbox" data-f="is_closed" ${s.is_closed ? 'checked' : ''}> סגור</label>
+        <label class="tm-check"><input type="checkbox" data-f="active" ${s.active ? 'checked' : ''}> פעיל</label>
+        <input type="number" data-f="sort" value="${s.sort}" style="width:64px" title="סדר"></div>`).join('');
+    for (const [box, path] of [['#groupList', 'groups'], ['#statusList', 'statuses']]) {
+        $(box).querySelectorAll('[data-f]').forEach((inp) => inp.addEventListener('change', async () => {
+            const id = inp.closest('.it').dataset.id;
+            const val = inp.type === 'checkbox' ? inp.checked : inp.value;
+            try { await api(`/api/tm/${path}/${id}`, { method: 'PATCH', body: { [inp.dataset.f]: val } }); await refreshMeta(); renderSettings(); loadLeads(); }
+            catch (e) { alert(e.message); }
+        }));
+    }
+}
+
+async function addListItem(path, body) {
+    try { await api('/api/tm/' + path, { method: 'POST', body }); await refreshMeta(); renderSettings(); loadLeads(); return true; }
+    catch (e) { alert(e.message); return false; }
+}
+
+/* ---------- חיבור הכפתורים ---------- */
+function wire() {
+    document.querySelectorAll('#tmNav button').forEach((b) => b.onclick = () => {
+        document.querySelectorAll('#tmNav button').forEach((x) => x.classList.toggle('active', x === b));
+        document.querySelectorAll('.c-section').forEach((s) => s.classList.toggle('active', s.id === 'tab-' + b.dataset.tab));
+        if (b.dataset.tab === 'import') loadImports();
+        if (b.dataset.tab === 'summary') loadSummary();
+        if (b.dataset.tab === 'settings') renderSettings();
+        if (b.dataset.tab === 'leads') loadLeads();
+    });
+    let t;
+    $('#fQ').addEventListener('input', () => { clearTimeout(t); t = setTimeout(loadLeads, 300); });
+    ['#fGroup', '#fAssigned', '#fOpen', '#fDue'].forEach((s) => $(s).addEventListener('change', loadLeads));
+    $('#selAll').onchange = (e) => { LEADS.forEach((l) => (e.target.checked ? SELECTED.add(l.id) : SELECTED.delete(l.id))); renderLeads(); };
+    $('#bulkApply').onclick = async () => {
+        const body = { ids: [...SELECTED] };
+        const u = $('#bulkUser').value;
+        if (u === '__split') body.user_ids = META.telephonists.map((x) => x.id);
+        else if (u === '__none') body.user_ids = [null];
+        else if (u) body.user_ids = [Number(u)];
+        const g = $('#bulkGroup').value;
+        if (g) body.group_id = g === '__none' ? null : Number(g);
+        if ($('#bulkStatus').value) body.status_id = Number($('#bulkStatus').value);
+        if (!body.user_ids && body.group_id === undefined && !body.status_id) return alert('יש לבחור מה לעשות עם הלידים שנבחרו');
+        if (u === '__split' && !body.user_ids.length) return alert('אין טלפניות במערכת');
+        try {
+            await api('/api/tm/assign', { method: 'POST', body });
+            SELECTED.clear();
+            ['#bulkUser', '#bulkGroup', '#bulkStatus'].forEach((s) => ($(s).value = ''));
+            loadLeads();
+        } catch (e) { alert(e.message); }
+    };
+    $('#bulkDelete').onclick = async () => {
+        if (!confirm(`למחוק ${SELECTED.size} לידים יחד עם כל היסטוריית השיחות שלהם? אי אפשר לשחזר.`)) return;
+        await api('/api/tm/delete-many', { method: 'POST', body: { ids: [...SELECTED] } });
+        SELECTED.clear(); loadLeads();
+    };
+    $('#exportBtn').onclick = async () => {
+        const res = await fetch('/api/tm/export.xlsx?' + query(), { headers: { 'x-user-id': USER.id } });
+        if (!res.ok) return alert('הייצוא נכשל');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(await res.blob());
+        a.download = 'לידים טלפנות.xlsx';
+        a.click();
+    };
+    $('#addLeadBtn').onclick = async () => {
+        const name = prompt('שם הליד:');
+        if (name === null) return;
+        const phone = prompt('טלפון:') || '';
+        try { const r = await api('/api/tm/leads', { method: 'POST', body: { name, phone } }); await loadLeads(); openLead(r.id); }
+        catch (e) { alert(e.message); }
+    };
+    $('#lmClose').onclick = () => $('#leadModal').classList.add('hidden');
+    $('#leadModal').onclick = (e) => { if (e.target.id === 'leadModal') $('#leadModal').classList.add('hidden'); };
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#leadModal').classList.add('hidden'); });
+    $('#cfSave').onclick = saveCall;
+    $('#cfWhoOther').addEventListener('input', () => $('#cfWho').querySelectorAll('button').forEach((x) => x.classList.remove('on')));
+    $('#lmDelete').onclick = async () => {
+        if (!confirm('למחוק את הליד וכל השיחות שלו? אי אפשר לשחזר.')) return;
+        await api('/api/tm/leads/' + CURRENT.id, { method: 'DELETE' });
+        $('#leadModal').classList.add('hidden'); loadLeads();
+    };
+    $('#impFile').onchange = previewImport;
+    $('#impCommit').onclick = commitImport;
+    $('#addGroupBtn').onclick = async () => { if (await addListItem('groups', { name: $('#newGroup').value })) $('#newGroup').value = ''; };
+    $('#addStatusBtn').onclick = async () => {
+        if (await addListItem('statuses', { name: $('#newStatus').value, color: $('#newStatusColor').value, is_closed: $('#newStatusClosed').checked }))
+            $('#newStatus').value = '';
+    };
+    $('#logoutBtn').onclick = async () => {
+        try { await api('/api/logout', { method: 'POST' }); } catch { /* ממשיכים בכל מקרה */ }
+        localStorage.removeItem('gemach_user');
+        location.reload();
+    };
+    // רענון שקט כל דקה — כדי ששיוכים חדשים מהמנהלת יופיעו בלי לרענן
+    setInterval(() => { if (META && $('#leadModal').classList.contains('hidden') && $('#tab-leads').classList.contains('active')) loadLeads(); }, 60000);
+}
+
+wire();
+initLogin();
+if (USER) start();

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>טלפנות מכירה סינית — אמא במשמרת</title>
+<link rel="stylesheet" href="campaign.css">
+<link rel="stylesheet" href="telemarketing.css">
+</head>
+<body>
+
+<div id="login-screen" class="login-wrap">
+    <div class="login-card">
+        <div class="login-crest">☎</div>
+        <div class="login-title">אמא במשמרת</div>
+        <div class="login-sub">טלפנות מכירה סינית</div>
+        <input id="login-code" type="password" inputmode="numeric" placeholder="קוד עובדת" autocomplete="off">
+        <button id="login-btn" class="btn btn-block">כניסה</button>
+        <div id="login-error" class="login-error"></div>
+    </div>
+</div>
+
+<div id="app" class="hidden">
+<header class="c-header">
+    <a href="/" class="back-link" id="backLink">← למערכת המשימות</a>
+    <img id="brandLogo" class="brand-logo" style="display:none">
+    <h1>טלפנות מכירה סינית</h1>
+    <p id="helloLine"></p>
+    <button class="tm-logout" id="logoutBtn">יציאה</button>
+</header>
+
+<nav class="c-nav" id="tmNav">
+    <button data-tab="leads" class="active">הלידים</button>
+    <button data-tab="import" class="mgr-only">ייבוא אקסל</button>
+    <button data-tab="summary" class="mgr-only">סיכום טלפניות</button>
+    <button data-tab="settings" class="mgr-only">קבוצות וסטטוסים</button>
+</nav>
+
+<main class="c-main">
+
+<!-- ===== לידים ===== -->
+<section class="c-section active" id="tab-leads">
+    <div class="card">
+        <div class="tm-status-chips" id="statusChips"></div>
+        <div class="tm-filters">
+            <input id="fQ" class="search-box" type="search" placeholder="🔍 חיפוש שם / טלפון / עיר">
+            <select id="fGroup"><option value="">כל הקבוצות</option></select>
+            <select id="fAssigned" class="mgr-only"><option value="">כל הטלפניות</option><option value="none">— לא משויכים —</option></select>
+            <label class="tm-check"><input type="checkbox" id="fOpen" checked> רק פתוחים</label>
+            <label class="tm-check"><input type="checkbox" id="fDue"> לחזור עד היום</label>
+            <span class="tm-spacer"></span>
+            <button class="btn secondary mgr-only" id="addLeadBtn">➕ ליד חדש</button>
+            <button class="btn secondary" id="exportBtn">⬇ אקסל</button>
+        </div>
+        <div class="tm-bulk mgr-only hidden" id="bulkBar">
+            <b id="bulkCount"></b>
+            <select id="bulkUser"><option value="">שיוך לטלפנית…</option><option value="__split">חלוקה שווה בין כמה…</option><option value="__none">ביטול שיוך</option></select>
+            <select id="bulkGroup"><option value="">שיוך לקבוצה…</option><option value="__none">בלי קבוצה</option></select>
+            <select id="bulkStatus"><option value="">שינוי סטטוס…</option></select>
+            <button class="btn" id="bulkApply">ביצוע</button>
+            <button class="btn danger" id="bulkDelete">מחיקה</button>
+        </div>
+        <div class="tm-table-wrap">
+            <table class="tm-table">
+                <thead><tr>
+                    <th class="mgr-only"><input type="checkbox" id="selAll"></th>
+                    <th>שם</th><th>טלפון</th><th>קבוצה</th><th>סטטוס</th>
+                    <th class="mgr-only">טלפנית</th><th>שיחות</th><th>שיחה אחרונה</th><th>לחזור</th>
+                </tr></thead>
+                <tbody id="leadRows"></tbody>
+            </table>
+        </div>
+        <div class="empty hidden" id="leadsEmpty"></div>
+    </div>
+</section>
+
+<!-- ===== ייבוא ===== -->
+<section class="c-section" id="tab-import">
+    <div class="card">
+        <h2>ייבוא לידים מאקסל</h2>
+        <p class="hint">אפשר להעלות כל קובץ אקסל או CSV. אחרי ההעלאה בוחרים איזו עמודה היא השם, הטלפון וכו'. ליד שהטלפון שלו כבר קיים לא ייכפל — רק שדות ריקים בו יתמלאו. עמודות שלא שויכו נשמרות בכרטיס כ"פרטים נוספים".</p>
+        <input type="file" id="impFile" accept=".xlsx,.xls,.csv">
+        <div id="impStep2" class="hidden">
+            <p class="hint" id="impInfo"></p>
+            <div class="tm-map" id="impMap"></div>
+            <div class="tm-imp-opts">
+                <label>קבוצה לשורות שאין להן קבוצה בקובץ
+                    <select id="impGroup"><option value="">— בלי קבוצה —</option></select></label>
+                <div>
+                    <div class="tm-lbl">לחלק את הלידים החדשים בין הטלפניות (לא חובה)</div>
+                    <div class="tm-userpick" id="impUsers"></div>
+                </div>
+            </div>
+            <h3 class="tm-sub">5 השורות הראשונות</h3>
+            <div class="tm-table-wrap"><table class="tm-table" id="impSample"></table></div>
+            <button class="btn" id="impCommit">ייבוא</button>
+        </div>
+        <div id="impResult" class="tm-result hidden"></div>
+        <h3 class="tm-sub">ייבואים קודמים</h3>
+        <table class="tm-table" id="impHistory"></table>
+    </div>
+</section>
+
+<!-- ===== סיכום ===== -->
+<section class="c-section" id="tab-summary">
+    <div class="card">
+        <h2>סיכום לפי טלפנית</h2>
+        <div class="stat-row" id="sumStats"></div>
+        <table class="tm-table" id="sumTable"></table>
+        <h3 class="tm-sub">לפי קבוצה</h3>
+        <div class="stat-row" id="sumGroups"></div>
+    </div>
+</section>
+
+<!-- ===== הגדרות ===== -->
+<section class="c-section" id="tab-settings">
+    <div class="card">
+        <h2>קבוצות</h2>
+        <p class="hint">הקבוצות שאפשר לשייך אליהן ליד. קבוצה מוסתרת לא תופיע בבחירה, אבל לידים שכבר שויכו אליה נשארים.</p>
+        <div id="groupList" class="tm-list"></div>
+        <div class="row"><input id="newGroup" placeholder="שם קבוצה חדשה"><button class="btn" id="addGroupBtn">הוספה</button></div>
+    </div>
+    <div class="card">
+        <h2>סטטוסים של ליד</h2>
+        <p class="hint">"סגור" = הטיפול בליד הסתיים (רכשה / לא מעוניינת). לידים סגורים יורדים לתחתית הרשימה ולא מופיעים ב"רק פתוחים". הסטטוס הראשון ברשימה ניתן לכל ליד חדש.</p>
+        <div id="statusList" class="tm-list"></div>
+        <div class="row"><input id="newStatus" placeholder="שם סטטוס חדש"><input type="color" id="newStatusColor" value="#2f79cf"><label class="tm-check"><input type="checkbox" id="newStatusClosed"> סגור</label><button class="btn" id="addStatusBtn">הוספה</button></div>
+    </div>
+</section>
+
+</main>
+</div>
+
+<!-- כרטיס ליד -->
+<div class="modal-overlay hidden" id="leadModal">
+    <div class="modal-box wide">
+        <div class="modal-head"><h3 id="lmTitle"></h3><button class="modal-close" id="lmClose">✕</button></div>
+        <div class="tm-card-top">
+            <a class="tm-call-btn" id="lmDial" href="#">📞 <span></span></a>
+            <span class="badge" id="lmStatusBadge"></span>
+            <span class="hint" id="lmMeta"></span>
+        </div>
+        <div class="biz-fields" id="lmFields"></div>
+        <div id="lmExtra"></div>
+
+        <div class="modal-section-head">תיעוד שיחה</div>
+        <div class="tm-callform">
+            <div class="tm-lbl">עם מי דיברת?</div>
+            <div class="tm-chips" id="cfWho"></div>
+            <input id="cfWhoOther" placeholder="או כתבי: למשל 'אחותה, רחל'">
+            <div class="tm-lbl">מה נאמר בשיחה?</div>
+            <textarea id="cfSummary" rows="3" placeholder="מה היא אמרה, מה סוכם, מה לזכור לפעם הבאה"></textarea>
+            <div class="tm-callform-row">
+                <label>סטטוס אחרי השיחה <select id="cfStatus"></select></label>
+                <label>לחזור אליה <input type="datetime-local" id="cfNext"></label>
+                <span class="tm-quick" id="cfQuick"></span>
+            </div>
+            <button class="btn" id="cfSave">שמירת השיחה</button>
+            <div class="err-line" id="cfErr"></div>
+        </div>
+
+        <div class="modal-section-head">היסטוריית שיחות</div>
+        <div id="lmCalls" class="tm-calls"></div>
+        <div class="tm-card-foot mgr-only"><button class="btn danger" id="lmDelete">מחיקת הליד</button></div>
+    </div>
+</div>
+
+<script src="session.js"></script>
+<script src="telemarketing.js"></script>
+</body>
+</html>
