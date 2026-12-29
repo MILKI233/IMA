@@ -75,7 +75,51 @@ for (const sql of [
   'ALTER TABLE tm_calls ADD COLUMN amount REAL',
   'ALTER TABLE tm_calls ADD COLUMN tickets INTEGER',
   'ALTER TABLE tm_statuses ADD COLUMN is_purchase INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE tm_leads ADD COLUMN updated_by_name TEXT',
 ]) { try { db.exec(sql); } catch { /* העמודה כבר קיימת */ } }
+// יומן שינויים — כל פעולה על ליד נרשמת על שם מי שעשתה אותה, בניסוח קריא
+db.exec(`CREATE TABLE IF NOT EXISTS tm_history (
+  id INTEGER PRIMARY KEY,
+  lead_id INTEGER,
+  lead_name TEXT,
+  user_id INTEGER,
+  user_name TEXT,
+  action TEXT NOT NULL,
+  details TEXT,
+  at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS tm_history_lead ON tm_history(lead_id);
+CREATE INDEX IF NOT EXISTS tm_history_at ON tm_history(at);`);
+
+const FIELD_LABEL = {
+  name: 'שם', phone: 'טלפון', phone2: 'טלפון נוסף', email: 'מייל', city: 'עיר', address: 'כתובת', notes: 'הערות',
+  group_id: 'קבוצה', status_id: 'סטטוס', next_call_at: 'מועד חזרה', assigned_user_id: 'טלפנית אחראית',
+};
+const shortDT = (v) => {
+  const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})[ T]?(\d{2}:\d{2})?/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] && m[4] !== '00:00' ? ' ' + m[4] : ''}` : String(v || '');
+};
+function showVal(k, v) {
+  if (v === null || v === undefined || v === '') return '—';
+  if (k === 'group_id') return db.prepare('SELECT name FROM tm_groups WHERE id = ?').get(v)?.name || '—';
+  if (k === 'status_id') return db.prepare('SELECT name FROM tm_statuses WHERE id = ?').get(v)?.name || '—';
+  if (k === 'assigned_user_id') return db.prepare('SELECT name FROM users WHERE id = ?').get(v)?.name || '—';
+  if (k === 'next_call_at') return shortDT(v);
+  return String(v).length > 80 ? String(v).slice(0, 80) + '…' : String(v);
+}
+// שורות "שדה: ישן ← חדש" רק למה שבאמת השתנה
+function diffText(before, after) {
+  return Object.keys(after).filter((k) => FIELD_LABEL[k] && String(before[k] ?? '') !== String(after[k] ?? ''))
+    .map((k) => `${FIELD_LABEL[k]}: ${showVal(k, before[k])} ← ${showVal(k, after[k])}`).join(' · ');
+}
+const histIns = db.prepare('INSERT INTO tm_history(lead_id, lead_name, user_id, user_name, action, details) VALUES (?,?,?,?,?,?)');
+const stampLead = db.prepare('UPDATE tm_leads SET updated_by_name = ? WHERE id = ?');
+export function logLead(user, lead, action, details = '') {
+  const leadName = lead.name || lead.phone || `ליד ${lead.id}`;
+  histIns.run(lead.id, leadName, user?.id ?? null, user?.name || 'מערכת', action, details || null);
+  stampLead.run(user?.name || 'מערכת', lead.id);
+}
+
 db.exec(`CREATE TABLE IF NOT EXISTS tm_prefs (
   user_id INTEGER PRIMARY KEY REFERENCES users(id),
   email TEXT,
@@ -170,6 +214,24 @@ function matchGroup(value, groups) {
   if (exact) return exact.id;
   const loose = groups.find((g) => v.includes(g.name) || g.name.includes(v));
   return loose ? loose.id : null;
+}
+
+// אקסל מסודר: מימין לשמאל, רוחב עמודה לפי התוכן, סינון בכותרות
+function sendXlsx(res, sheetName, data, fileBase) {
+  const rows = data.length ? data : [{ 'אין נתונים': '' }];
+  const ws = utils.json_to_sheet(rows);
+  const keys = Object.keys(rows[0]);
+  ws['!cols'] = keys.map((k) => ({ wch: Math.min(60, Math.max(10, k.length + 2, ...rows.map((r) => String(r[k] ?? '').length + 2))) }));
+  ws['!autofilter'] = { ref: ws['!ref'] };
+  const wb = utils.book_new();
+  wb.Workbook = { Views: [{ RTL: true }] };
+  utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
+  const buf = write(wb, { type: 'buffer', bookType: 'xlsx' });
+  const d = new Date(); const p2 = (n) => String(n).padStart(2, '0');
+  const name = `${fileBase} ${p2(d.getDate())}-${p2(d.getMonth() + 1)}-${d.getFullYear()}.xlsx`;
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename=export.xlsx; filename*=UTF-8''${encodeURIComponent(name)}`);
+  res.send(buf);
 }
 
 const LEAD_SELECT = `
@@ -287,7 +349,8 @@ export function telemarketingRouter({ mustLogin, events }) {
     const calls = db.prepare(`SELECT c.*, sb.name AS before_name, sa.name AS after_name, sa.color AS after_color
       FROM tm_calls c LEFT JOIN tm_statuses sb ON sb.id = c.status_before LEFT JOIN tm_statuses sa ON sa.id = c.status_after
       WHERE c.lead_id = ? ORDER BY c.id DESC`).all(lead.id);
-    res.json({ lead, calls });
+    const history = db.prepare('SELECT user_name, action, details, at FROM tm_history WHERE lead_id = ? ORDER BY id DESC LIMIT 300').all(lead.id);
+    res.json({ lead, calls, history });
   });
 
   // עדכון פרטי ליד. טלפנית יכולה לעדכן פרטים, קבוצה, סטטוס ומועד חזרה — לא שיוך לטלפנית אחרת.
@@ -310,6 +373,8 @@ export function telemarketingRouter({ mustLogin, events }) {
     if (!Object.keys(upd).length) return res.json({ ok: true });
     const sets = Object.keys(upd).map((k) => `${k} = @${k}`).join(', ');
     db.prepare(`UPDATE tm_leads SET ${sets}, updated_at = datetime('now','localtime') WHERE id = @id`).run({ ...upd, id: lead.id });
+    const changed = diffText(lead, upd);
+    if (changed) logLead(req.user, { ...lead, ...upd }, 'עדכון פרטים', changed);
     audit(req.user.name, 'tm.lead.update', 'tm_leads', lead.id,
       Object.fromEntries(Object.keys(upd).map((k) => [k, lead[k]])), upd);
     emit();
@@ -328,6 +393,7 @@ export function telemarketingRouter({ mustLogin, events }) {
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(clean(b.name), clean(b.phone), pn || null, clean(b.phone2), clean(b.email),
       clean(b.city), clean(b.address), clean(b.notes, 4000), b.group_id ? Number(b.group_id) : null,
       defaultStatusId(), b.assigned_user_id ? Number(b.assigned_user_id) : null);
+    logLead(req.user, { id: r.lastInsertRowid, name: clean(b.name), phone: clean(b.phone) }, 'ליד חדש', 'נוסף ידנית');
     audit(req.user.name, 'tm.lead.create', 'tm_leads', r.lastInsertRowid, null, { name: b.name, phone: b.phone });
     emit();
     res.json({ id: r.lastInsertRowid });
@@ -338,6 +404,7 @@ export function telemarketingRouter({ mustLogin, events }) {
     if (!lead) return;
     db.prepare('DELETE FROM tm_calls WHERE lead_id = ?').run(lead.id);
     db.prepare('DELETE FROM tm_leads WHERE id = ?').run(lead.id);
+    histIns.run(lead.id, lead.name || lead.phone, req.user.id, req.user.name, 'מחיקת ליד', [lead.name, lead.phone].filter(Boolean).join(' · '));
     audit(req.user.name, 'tm.lead.delete', 'tm_leads', lead.id, { name: lead.name, phone: lead.phone }, null);
     emit();
     res.json({ ok: true });
@@ -369,6 +436,13 @@ export function telemarketingRouter({ mustLogin, events }) {
       // ליד בלי טלפנית — מי שתיעדה את השיחה הופכת לאחראית עליו
       if (!lead.assigned_user_id) db.prepare('UPDATE tm_leads SET assigned_user_id = ? WHERE id = ?').run(req.user.id, lead.id);
     })();
+    logLead(req.user, lead, 'תיעוד שיחה', [
+      clean(b.spoke_with, 100) ? `דיברה עם: ${clean(b.spoke_with, 100)}` : '',
+      statusAfter !== lead.status_id ? `סטטוס: ${showVal('status_id', lead.status_id)} ← ${showVal('status_id', statusAfter)}` : '',
+      next ? `לחזור: ${shortDT(next)}` : '',
+      amount ? `סכום: ₪${amount}` : '', tickets ? `כרטיסים: ${tickets}` : '',
+      summary ? `"${summary.length > 120 ? summary.slice(0, 120) + '…' : summary}"` : '',
+    ].filter(Boolean).join(' · '));
     audit(req.user.name, 'tm.call.add', 'tm_leads', lead.id, { status_id: lead.status_id },
       { status_id: statusAfter, spoke_with: b.spoke_with, next_call_at: next, amount, tickets });
     emit();
@@ -383,6 +457,8 @@ export function telemarketingRouter({ mustLogin, events }) {
     db.prepare(`UPDATE tm_leads SET call_count = MAX(call_count - 1, 0),
       purchase_amount = MAX(purchase_amount - ?, 0), purchase_tickets = MAX(purchase_tickets - ?, 0) WHERE id = ?`)
       .run(c.amount || 0, c.tickets || 0, c.lead_id);
+    const cl = db.prepare('SELECT id, name, phone FROM tm_leads WHERE id = ?').get(c.lead_id);
+    if (cl) logLead(req.user, cl, 'מחיקת תיעוד שיחה', `שיחה של ${c.user_name || ''} מ-${shortDT(c.created_at)}`);
     audit(req.user.name, 'tm.call.delete', 'tm_calls', c.id, c, null);
     emit();
     res.json({ ok: true });
@@ -395,6 +471,8 @@ export function telemarketingRouter({ mustLogin, events }) {
     const groupId = req.body?.group_id;
     const statusId = req.body?.status_id;
     if (!ids.length) return res.status(400).json({ error: 'לא נבחרו לידים' });
+    const getLead = db.prepare('SELECT * FROM tm_leads WHERE id = ?');
+    const before = new Map(ids.map((id) => [id, getLead.get(id)]).filter(([, l]) => l));
     db.transaction(() => {
       if (users.length) {
         const st = db.prepare(`UPDATE tm_leads SET assigned_user_id = ?, updated_at = datetime('now','localtime') WHERE id = ?`);
@@ -408,6 +486,11 @@ export function telemarketingRouter({ mustLogin, events }) {
         const st = db.prepare(`UPDATE tm_leads SET status_id = ?, updated_at = datetime('now','localtime') WHERE id = ?`);
         ids.forEach((id) => st.run(Number(statusId), id));
       }
+      for (const [id, old] of before) {
+        const now = getLead.get(id);
+        const changed = diffText(old, { assigned_user_id: now.assigned_user_id, group_id: now.group_id, status_id: now.status_id });
+        if (changed) logLead(req.user, now, 'שינוי מרוכז', changed);
+      }
     })();
     audit(req.user.name, 'tm.assign', 'tm_leads', ids.join(',').slice(0, 300), null, { count: ids.length, users, groupId, statusId });
     emit();
@@ -418,6 +501,8 @@ export function telemarketingRouter({ mustLogin, events }) {
     const ids = (req.body?.ids || []).map(Number).filter(Boolean);
     db.transaction(() => {
       for (const id of ids) {
+        const l = db.prepare('SELECT name, phone FROM tm_leads WHERE id = ?').get(id);
+        if (l) histIns.run(id, l.name || l.phone, req.user.id, req.user.name, 'מחיקת ליד', [l.name, l.phone].filter(Boolean).join(' · '));
         db.prepare('DELETE FROM tm_calls WHERE lead_id = ?').run(id);
         db.prepare('DELETE FROM tm_leads WHERE id = ?').run(id);
       }
@@ -454,6 +539,7 @@ export function telemarketingRouter({ mustLogin, events }) {
     const unknownGroupNames = new Set();
     const imp = db.prepare('INSERT INTO tm_imports(filename, by_user) VALUES (?,?)').run(clean(req.body?.filename, 200), req.user.name);
     const importId = imp.lastInsertRowid;
+    const fname = clean(req.body?.filename, 200) || 'אקסל';
     const seenInFile = new Set();
 
     db.transaction(() => {
@@ -492,15 +578,17 @@ export function telemarketingRouter({ mustLogin, events }) {
           if (Object.keys(fill).length) {
             const sets = Object.keys(fill).map((k) => `${k} = @${k}`).join(', ');
             db.prepare(`UPDATE tm_leads SET ${sets}, updated_at = datetime('now','localtime') WHERE id = @id`).run({ ...fill, id: existing.id });
+            logLead(req.user, existing, 'השלמה מייבוא', `קובץ: ${fname} · ${Object.keys(fill).map((k) => FIELD_LABEL[k] || 'פרטים נוספים').join(', ')}`);
             updated++;
           } else skipped++;
           continue;
         }
         const assigned = assignees.length ? assignees[added % assignees.length] : null;
-        db.prepare(`INSERT INTO tm_leads(name, phone, phone_norm, phone2, email, city, address, notes, extra, group_id, status_id, assigned_user_id, import_id)
+        const ins = db.prepare(`INSERT INTO tm_leads(name, phone, phone_norm, phone2, email, city, address, notes, extra, group_id, status_id, assigned_user_id, import_id)
           VALUES (@name,@phone,@phone_norm,@phone2,@email,@city,@address,@notes,@extra,@group_id,@status_id,@assigned,@import_id)`)
           .run({ ...vals, extra: Object.keys(extra).length ? JSON.stringify(extra) : null, group_id: groupId,
             status_id: statusId, assigned, import_id: importId });
+        logLead(req.user, { id: ins.lastInsertRowid, name, phone }, 'ליד חדש', `מייבוא הקובץ ${fname}` + (assigned ? ` · שויך ל${showVal('assigned_user_id', assigned)}` : ''));
         added++;
       }
       db.prepare('UPDATE tm_imports SET added=?, updated=?, skipped=? WHERE id=?').run(added, updated, skipped, importId);
@@ -559,22 +647,41 @@ export function telemarketingRouter({ mustLogin, events }) {
         'שם': r.name || '', 'טלפון': r.phone || '', 'טלפון נוסף': r.phone2 || '', 'מייל': r.email || '',
         'עיר': r.city || '', 'כתובת': r.address || '', 'קבוצה': r.group_name || '', 'סטטוס': r.status_name || '',
         'טלפנית': r.assigned_name || '', 'סכום רכישה': r.purchase_amount || '', 'כרטיסים': r.purchase_tickets || '',
-        'מספר שיחות': r.call_count, 'שיחה אחרונה': r.last_call_at || '',
+        'מספר שיחות': r.call_count, 'שיחה אחרונה': r.last_call_at ? shortDT(r.last_call_at) : '',
         'מי דיברה בשיחה האחרונה': c.spoke_with || '', 'מה נאמר בשיחה האחרונה': c.summary || '',
-        'לחזור בתאריך': r.next_call_at || '', 'הערות': r.notes || '',
+        'לחזור בתאריך': r.next_call_at ? shortDT(r.next_call_at) : '', 'הערות': r.notes || '',
+        'עודכן לאחרונה ע"י': r.updated_by_name || '', 'עודכן בתאריך': r.updated_at ? shortDT(r.updated_at) : '',
       };
       for (const k of extraKeys) o[k] = ex[k] || '';
       return o;
     });
-    const wb = utils.book_new();
-    const ws = utils.json_to_sheet(data);
-    ws['!cols'] = Object.keys(data[0] || { a: 1 }).map(() => ({ wch: 18 }));
-    wb.Workbook = { Views: [{ RTL: true }] };
-    utils.book_append_sheet(wb, ws, 'לידים');
-    const buf = write(wb, { type: 'buffer', bookType: 'xlsx' });
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=leads.xlsx; filename*=UTF-8''${encodeURIComponent('לידים טלפנות.xlsx')}`);
-    res.send(buf);
+    sendXlsx(res, 'לידים', data, 'לידים טלפנות');
+  });
+
+  // יומן שינויים — ניהול בלבד. אותו סינון משמש לטבלה, לאקסל ול-PDF
+  function historyRows(req) {
+    const w = [], a = [];
+    if (req.query.user) { w.push('h.user_name = ?'); a.push(String(req.query.user)); }
+    if (req.query.from) { w.push('h.at >= ?'); a.push(String(req.query.from)); }
+    if (req.query.to) { w.push("h.at < date(?, '+1 day')"); a.push(String(req.query.to)); }
+    if (req.query.action) { w.push('h.action = ?'); a.push(String(req.query.action)); }
+    if (req.query.q) { w.push('(h.lead_name LIKE ? OR h.details LIKE ?)'); a.push(`%${req.query.q}%`, `%${req.query.q}%`); }
+    return db.prepare(`SELECT h.*, l.phone FROM tm_history h LEFT JOIN tm_leads l ON l.id = h.lead_id
+      ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY h.id DESC LIMIT 5000`).all(...a);
+  }
+  router.get('/history', mustLogin, mustTmManage, (req, res) => {
+    res.json({
+      rows: historyRows(req),
+      users: db.prepare('SELECT DISTINCT user_name FROM tm_history WHERE user_name IS NOT NULL ORDER BY user_name').all().map((r) => r.user_name),
+      actions: db.prepare('SELECT DISTINCT action FROM tm_history ORDER BY action').all().map((r) => r.action),
+    });
+  });
+  router.get('/history.xlsx', mustLogin, mustTmManage, (req, res) => {
+    const data = historyRows(req).map((h) => ({
+      'תאריך ושעה': shortDT(h.at), 'מי עשתה': h.user_name || '', 'פעולה': h.action, 'ליד': h.lead_name || '',
+      'טלפון': h.phone || '', 'מה השתנה': h.details || '',
+    }));
+    sendXlsx(res, 'יומן שינויים', data, 'יומן שינויים טלפנות');
   });
 
   // ---- ניהול רשימות: קבוצות וסטטוסים ----

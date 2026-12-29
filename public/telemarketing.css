@@ -96,6 +96,17 @@ table.tm-table input[type=checkbox] { width: auto; margin: 0; }
 .tm-money { color: #2e8b57; font-weight: 700; }
 table.tm-table td input.em { min-width: 200px; direction: ltr; }
 
+/* יומן שינויים */
+table.tm-hist tbody tr { cursor: default; }
+table.tm-hist td.det { white-space: normal; min-width: 260px; line-height: 1.5; }
+.tm-histbox { margin-top: 14px; border: 1px solid #eef2f7; border-radius: 12px; padding: 8px 14px; }
+.tm-histbox summary { cursor: pointer; font-weight: 700; }
+.tm-hist-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.tm-hist-list .h { font-size: .85rem; line-height: 1.5; border-bottom: 1px solid #f1f4f8; padding-bottom: 6px; }
+.tm-hist-list .h .w { color: #6b7a90; font-size: .78rem; }
+.upd-by { font-size: .8rem; }
+.upd-by .hint { display: block; }
+
 @media (max-width: 700px) {
     header.c-header a.back-link { position: static; display: block; margin-bottom: 8px; }
     .tm-logout { position: static; margin-top: 10px; }

@@ -138,6 +138,7 @@ function renderLeads() {
             <td>${l.call_count || ''}</td>
             <td>${fmt(l.last_call_at)}</td>
             <td>${due ? '⏰ ' : ''}${fmt(l.next_call_at)}</td>
+            <td class="upd-by">${l.updated_by_name ? `${esc(l.updated_by_name)}<span class="hint">${fmt(l.updated_at)}</span>` : ''}</td>
         </tr>`;
     }).join('');
     const empty = $('#leadsEmpty');
@@ -171,7 +172,7 @@ const FIELD_DEFS = [
 
 async function openLead(id, opts = {}) {
     if (!opts.next) NEXT_MODE = false;
-    const { lead, calls } = await api('/api/tm/leads/' + id);
+    const { lead, calls, history = [] } = await api('/api/tm/leads/' + id);
     CURRENT = lead;
     $('#lmTitle').textContent = lead.name || lead.phone || 'ליד';
     const dial = $('#lmDial');
@@ -257,6 +258,10 @@ async function openLead(id, opts = {}) {
             ${c.summary ? `<div class="txt">${esc(c.summary)}</div>` : ''}
             ${(META.canManage || c.user_id === META.me.id) ? `<button class="del" data-id="${c.id}">מחיקה</button>` : ''}
         </div>`).join('') : '<div class="empty">עוד לא תועדו שיחות עם הליד הזה.</div>';
+    $('#lmHistCount').textContent = history.length;
+    $('#lmHist').innerHTML = history.length ? history.map((h) => `<div class="h">
+        <div class="w"><b>${esc(h.user_name || '')}</b> · ${fmt(h.at)} · ${esc(h.action)}</div>${h.details ? esc(h.details) : ''}</div>`).join('')
+        : '<div class="empty">עוד אין שינויים רשומים בליד הזה.</div>';
     $('#lmCalls').querySelectorAll('.del').forEach((b) => b.onclick = async () => {
         if (!confirm('למחוק את תיעוד השיחה?')) return;
         await api('/api/tm/calls/' + b.dataset.id, { method: 'DELETE' });
@@ -470,6 +475,98 @@ async function addListItem(path, body) {
 }
 
 /* ---------- חיבור הכפתורים ---------- */
+/* ---------- יומן שינויים ---------- */
+function histQuery() {
+    const p = new URLSearchParams();
+    if ($('#hQ').value.trim()) p.set('q', $('#hQ').value.trim());
+    if ($('#hUser').value) p.set('user', $('#hUser').value);
+    if ($('#hAction').value) p.set('action', $('#hAction').value);
+    if ($('#hFrom').value) p.set('from', $('#hFrom').value);
+    if ($('#hTo').value) p.set('to', $('#hTo').value);
+    return p.toString();
+}
+let HIST = [];
+async function loadHistory() {
+    const data = await api('/api/tm/history?' + histQuery());
+    HIST = data.rows;
+    const keep = (sel, list, first) => {
+        const v = $(sel).value;
+        $(sel).innerHTML = `<option value="">${first}</option>` + list.map((x) => `<option>${esc(x)}</option>`).join('');
+        $(sel).value = list.includes(v) ? v : '';
+    };
+    keep('#hUser', data.users, 'כל מי שעשתה שינוי');
+    keep('#hAction', data.actions, 'כל סוגי הפעולות');
+    $('#hRows').innerHTML = HIST.map((h) => `<tr><td>${fmt(h.at)}</td><td><b>${esc(h.user_name || '')}</b></td>
+        <td>${esc(h.action)}</td><td>${esc(h.lead_name || '')}</td><td class="det">${esc(h.details || '')}</td></tr>`).join('');
+    $('#hEmpty').classList.toggle('hidden', HIST.length > 0);
+    $('#hCount').textContent = HIST.length ? `${HIST.length} רישומים${HIST.length >= 5000 ? ' (מוצגים 5000 האחרונים, אפשר לצמצם בסינון)' : ''}` : '';
+}
+
+async function downloadXlsx(url, fallbackName) {
+    const res = await fetch(url, { headers: { 'x-user-id': USER.id } });
+    if (!res.ok) return alert('ההורדה נכשלה');
+    const cd = res.headers.get('Content-Disposition') || '';
+    const m = cd.match(/filename\*=UTF-8''([^;]+)/);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = m ? decodeURIComponent(m[1]) : fallbackName;
+    a.click();
+}
+
+// PDF: דף מעוצב להדפסה שנפתח בחלון ההדפסה של הדפדפן — שם בוחרים "שמירה כ-PDF".
+// כך העברית יוצאת נכון בלי תלות בגופנים בשרת.
+function printTable(title, filterText, headers, rows) {
+    const d = new Date();
+    const stamp = `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const html = `<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+        @page { size: A4 landscape; margin: 12mm; }
+        body { font-family: Arial, 'Segoe UI', sans-serif; color: #1d2433; font-size: 10.5pt; margin: 0; }
+        .top { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #1d2433; padding-bottom: 6px; margin-bottom: 10px; }
+        h1 { font-size: 17pt; margin: 0; } .sub { color: #5b677a; font-size: 9.5pt; }
+        table { width: 100%; border-collapse: collapse; }
+        thead { display: table-header-group; }
+        th { background: #1d2433; color: #fff; text-align: right; padding: 6px 7px; font-size: 9.5pt; }
+        td { padding: 5px 7px; border-bottom: 1px solid #dde3ec; vertical-align: top; }
+        tr { page-break-inside: avoid; } tbody tr:nth-child(even) td { background: #f5f7fa; }
+        .ltr { direction: ltr; unicode-bidi: embed; } .foot { margin-top: 8px; color: #5b677a; font-size: 9pt; }
+        * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    </style></head><body>
+        <div class="top"><div><h1>${esc(title)}</h1><div class="sub">אמא במשמרת · טלפנות מכירה סינית${filterText ? ' · ' + esc(filterText) : ''}</div></div>
+        <div class="sub">הופק ${stamp} ע"י ${esc(USER.name || '')}</div></div>
+        <table><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td${headers[i] === 'טלפון' ? ' class="ltr"' : ''}>${esc(c ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table>
+        <div class="foot">סה"כ ${rows.length} שורות</div></body></html>`;
+    const fr = document.createElement('iframe');
+    fr.style.cssText = 'position:fixed;width:0;height:0;border:0;left:-9999px';
+    document.body.appendChild(fr);
+    fr.contentDocument.open(); fr.contentDocument.write(html); fr.contentDocument.close();
+    setTimeout(() => {
+        fr.contentWindow.focus(); fr.contentWindow.print();
+        setTimeout(() => fr.remove(), 60000);
+    }, 300);
+}
+const selText = (sel) => { const o = $(sel).selectedOptions[0]; return $(sel).value && o ? o.textContent : ''; };
+
+function leadsPdf() {
+    if (!LEADS.length) return alert('אין לידים להפקה בסינון הנוכחי');
+    const filt = [$('#fQ').value.trim() && `חיפוש: ${$('#fQ').value.trim()}`, selText('#fGroup'), META.canManage && selText('#fAssigned'),
+        STATUS_FILTER ? statusById(Number(STATUS_FILTER))?.name : ($('#fOpen').checked ? 'רק פתוחים' : ''), $('#fDue').checked && 'לחזור עד היום']
+        .filter(Boolean).join(' · ');
+    const headers = ['שם', 'טלפון', 'עיר', 'קבוצה', 'סטטוס', ...(META.canManage ? ['טלפנית'] : []), 'שיחות', 'שיחה אחרונה', 'לחזור', 'רכישה', 'עודכן ע"י'];
+    const rows = LEADS.map((l) => [l.name, l.phone, l.city, l.group_name, l.status_name, ...(META.canManage ? [l.assigned_name || '—'] : []),
+        l.call_count || '', fmt(l.last_call_at), fmt(l.next_call_at),
+        [money(l.purchase_amount), l.purchase_tickets ? l.purchase_tickets + ' כרט\'' : ''].filter(Boolean).join(' · '),
+        l.updated_by_name ? `${l.updated_by_name} ${fmt(l.updated_at)}` : '']);
+    printTable('רשימת לידים', filt, headers, rows);
+}
+function historyPdf() {
+    if (!HIST.length) return alert('אין רישומים להפקה בסינון הנוכחי');
+    const filt = [$('#hQ').value.trim() && `חיפוש: ${$('#hQ').value.trim()}`, selText('#hUser'), selText('#hAction'),
+        $('#hFrom').value && `מ-${fmt($('#hFrom').value, false)}`, $('#hTo').value && `עד ${fmt($('#hTo').value, false)}`].filter(Boolean).join(' · ');
+    printTable('יומן שינויים', filt, ['מתי', 'מי', 'פעולה', 'ליד', 'מה השתנה'],
+        HIST.map((h) => [fmt(h.at), h.user_name, h.action, h.lead_name, h.details]));
+}
+
 function wire() {
     document.querySelectorAll('#tmNav button').forEach((b) => b.onclick = () => {
         document.querySelectorAll('#tmNav button').forEach((x) => x.classList.toggle('active', x === b));
@@ -477,6 +574,7 @@ function wire() {
         if (b.dataset.tab === 'import') loadImports();
         if (b.dataset.tab === 'summary') loadSummary();
         if (b.dataset.tab === 'settings') renderSettings();
+        if (b.dataset.tab === 'history') loadHistory();
         if (b.dataset.tab === 'script') renderScriptEditor();
         if (b.dataset.tab === 'leads') loadLeads();
     });
@@ -507,14 +605,13 @@ function wire() {
         await api('/api/tm/delete-many', { method: 'POST', body: { ids: [...SELECTED] } });
         SELECTED.clear(); loadLeads();
     };
-    $('#exportBtn').onclick = async () => {
-        const res = await fetch('/api/tm/export.xlsx?' + query(), { headers: { 'x-user-id': USER.id } });
-        if (!res.ok) return alert('הייצוא נכשל');
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(await res.blob());
-        a.download = 'לידים טלפנות.xlsx';
-        a.click();
-    };
+    $('#exportBtn').onclick = () => downloadXlsx('/api/tm/export.xlsx?' + query(), 'לידים טלפנות.xlsx');
+    $('#pdfBtn').onclick = leadsPdf;
+    $('#hXlsx').onclick = () => downloadXlsx('/api/tm/history.xlsx?' + histQuery(), 'יומן שינויים.xlsx');
+    $('#hPdf').onclick = historyPdf;
+    let ht;
+    $('#hQ').addEventListener('input', () => { clearTimeout(ht); ht = setTimeout(loadHistory, 300); });
+    ['#hUser', '#hAction', '#hFrom', '#hTo'].forEach((sel) => $(sel).addEventListener('change', loadHistory));
     $('#addLeadBtn').onclick = async () => {
         const name = prompt('שם הליד:');
         if (name === null) return;

@@ -34,7 +34,8 @@
     <button data-tab="import" class="mgr-only">ייבוא אקסל</button>
     <button data-tab="summary" class="mgr-only">סיכום ותזכורות</button>
     <button data-tab="script" class="mgr-only">תסריט שיחה</button>
-    <button data-tab="settings" class="mgr-only">קבוצות וסטטוסים</button>
+    <button data-tab="history" class="mgr-only">יומן שינויים</button>
+    <button data-tab="settings" class="mgr-only">קבוצות</button>
 </nav>
 
 <main class="c-main">
@@ -56,6 +57,7 @@
             <span class="tm-spacer"></span>
             <button class="btn secondary mgr-only" id="addLeadBtn">➕ ליד חדש</button>
             <button class="btn secondary" id="exportBtn">⬇ אקסל</button>
+            <button class="btn secondary" id="pdfBtn">⬇ PDF</button>
         </div>
         <div class="tm-bulk mgr-only hidden" id="bulkBar">
             <b id="bulkCount"></b>
@@ -70,7 +72,7 @@
                 <thead><tr>
                     <th class="mgr-only"><input type="checkbox" id="selAll"></th>
                     <th>שם</th><th>טלפון</th><th>קבוצה</th><th>סטטוס</th>
-                    <th class="mgr-only">טלפנית</th><th>שיחות</th><th>שיחה אחרונה</th><th>לחזור</th>
+                    <th class="mgr-only">טלפנית</th><th>שיחות</th><th>שיחה אחרונה</th><th>לחזור</th><th>עדכון אחרון</th>
                 </tr></thead>
                 <tbody id="leadRows"></tbody>
             </table>
@@ -144,6 +146,32 @@
     <div class="row"><button class="btn" id="scSave">שמירת התסריט</button><span id="scSaved" class="hint"></span></div>
 </section>
 
+<!-- ===== יומן שינויים ===== -->
+<section class="c-section" id="tab-history">
+    <div class="card">
+        <h2>יומן שינויים</h2>
+        <p class="hint">כל שינוי בליד נרשם על שם מי שעשתה אותו: עדכון פרטים, תיעוד שיחה, שינוי סטטוס, שיוך, ייבוא ומחיקה.</p>
+        <div class="tm-filters">
+            <input id="hQ" class="search-box" type="search" placeholder="🔍 חיפוש שם ליד / תוכן">
+            <select id="hUser"><option value="">כל מי שעשתה שינוי</option></select>
+            <select id="hAction"><option value="">כל סוגי הפעולות</option></select>
+            <label class="tm-check">מתאריך <input type="date" id="hFrom"></label>
+            <label class="tm-check">עד <input type="date" id="hTo"></label>
+            <span class="tm-spacer"></span>
+            <button class="btn secondary" id="hXlsx">⬇ אקסל</button>
+            <button class="btn secondary" id="hPdf">⬇ PDF</button>
+        </div>
+        <div class="tm-table-wrap">
+            <table class="tm-table tm-hist">
+                <thead><tr><th>מתי</th><th>מי</th><th>פעולה</th><th>ליד</th><th>מה השתנה</th></tr></thead>
+                <tbody id="hRows"></tbody>
+            </table>
+        </div>
+        <div class="empty hidden" id="hEmpty">אין רישומים שמתאימים לסינון.</div>
+        <div class="hint" id="hCount"></div>
+    </div>
+</section>
+
 <!-- ===== הגדרות ===== -->
 <section class="c-section" id="tab-settings">
     <div class="card">
@@ -206,6 +234,10 @@
 
         <div class="modal-section-head">היסטוריית שיחות</div>
         <div id="lmCalls" class="tm-calls"></div>
+        <details class="tm-histbox" id="lmHistBox">
+            <summary>🕓 היסטוריית שינויים בליד (<span id="lmHistCount">0</span>)</summary>
+            <div id="lmHist" class="tm-hist-list"></div>
+        </details>
         <div class="tm-card-foot mgr-only"><button class="btn danger" id="lmDelete">מחיקת הליד</button></div>
     </div>
 </div>
