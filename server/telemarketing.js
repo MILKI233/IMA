@@ -3,7 +3,8 @@
 // מייבאת, משייכת ועורכת את רשימות הקבוצות והסטטוסים.
 import express from 'express';
 import { read, utils, write } from 'xlsx';
-import { db, audit, hasFeature } from './db.js';
+import { db, audit, hasFeature, getSetting, setSetting } from './db.js';
+import { sendMailTo, mailReady } from './integrations.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS tm_groups (
@@ -67,6 +68,20 @@ CREATE TABLE IF NOT EXISTS tm_calls (
 CREATE INDEX IF NOT EXISTS tm_calls_lead ON tm_calls(lead_id);
 `);
 
+// הרחבות: רישום רכישה (סכום + כרטיסים), סטטוס שמסמן רכישה, ומייל לתזכורת בוקר לכל טלפנית
+for (const sql of [
+  'ALTER TABLE tm_leads ADD COLUMN purchase_amount REAL NOT NULL DEFAULT 0',
+  'ALTER TABLE tm_leads ADD COLUMN purchase_tickets INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE tm_calls ADD COLUMN amount REAL',
+  'ALTER TABLE tm_calls ADD COLUMN tickets INTEGER',
+  'ALTER TABLE tm_statuses ADD COLUMN is_purchase INTEGER NOT NULL DEFAULT 0',
+]) { try { db.exec(sql); } catch { /* העמודה כבר קיימת */ } }
+db.exec(`CREATE TABLE IF NOT EXISTS tm_prefs (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id),
+  email TEXT,
+  remind INTEGER NOT NULL DEFAULT 1
+)`);
+
 // זריעה ראשונית — רק אם הטבלה ריקה, כדי שעריכות שלה לא יידרסו
 if (db.prepare('SELECT COUNT(*) c FROM tm_groups').get().c === 0) {
   const ins = db.prepare('INSERT INTO tm_groups(name, sort) VALUES (?,?)');
@@ -84,6 +99,25 @@ if (db.prepare('SELECT COUNT(*) c FROM tm_statuses').get().c === 0) {
     ['מספר שגוי', '#8a8a8a', 1],
   ].forEach(([n, c, closed], i) => ins.run(n, c, i, closed));
 }
+// הסטטוס "רכשה" מסמן רכישה — פעם אחת בלבד, כדי לא לדרוס בחירה שלה אחר כך
+if (!getSetting('tm_purchase_seeded')) {
+  db.prepare(`UPDATE tm_statuses SET is_purchase = 1 WHERE name LIKE '%רכש%'`).run();
+  setSetting('tm_purchase_seeded', '1');
+}
+// תסריט שיחה — טיוטה ראשונה שהיא עורכת בלשונית "תסריט שיחה"
+if (!db.prepare(`SELECT 1 FROM settings WHERE key = 'tm_script_opening'`).get()) {
+  setSetting('tm_script_opening', 'שלום, מדברת {טלפנית} מאמא במשמרת. אפשר לדבר עם {שם}?\n\nאנחנו עורכות מכירה סינית, וההכנסות הולכות ל...\nרציתי לספר לך על המתנות השנה ולשאול אם תרצי להשתתף.');
+  setSetting('tm_script_objections', JSON.stringify([
+    { q: 'אין לי זמן עכשיו', a: 'אין בעיה. מתי נוח לך שאחזור? (לקבוע מועד בטופס למטה)' },
+    { q: 'כבר קניתי', a: 'איזה יופי, תודה! רוצה להוסיף עוד כרטיס להגדלת הסיכוי?' },
+    { q: 'זה יקר לי', a: 'אפשר להתחיל גם מכרטיס אחד...' },
+  ]));
+}
+const readScript = () => {
+  let objections = [];
+  try { objections = JSON.parse(getSetting('tm_script_objections') || '[]'); } catch { /* ריק */ }
+  return { opening: getSetting('tm_script_opening'), objections };
+};
 
 const normPhone = (p) => {
   let d = String(p ?? '').replace(/\D/g, '');
@@ -181,6 +215,7 @@ export function telemarketingRouter({ mustLogin, events }) {
       statuses: db.prepare('SELECT * FROM tm_statuses ORDER BY active DESC, sort, id').all(),
       telephonists: canManage(req) ? telephonists() : [],
       fields: TM_FIELDS.map(({ key, label }) => ({ key, label })),
+      script: readScript(),
       brand,
     });
   });
@@ -225,6 +260,25 @@ export function telemarketingRouter({ mustLogin, events }) {
                l.next_call_at IS NULL, l.next_call_at, l.id
       LIMIT 3000`).all(...a2);
     res.json({ rows, counts, total: counts.reduce((s, c) => s + c.c, 0) });
+  });
+
+  // "הליד הבא": מי שהגיע זמן לחזור אליה (הכי מוקדם קודם), אחר כך לידים שעוד לא נגעו בהם.
+  // לידים שנקבע להם מועד עתידי לא מוצעים לפני הזמן. skip = לידים שדילגה עליהם בסבב הזה.
+  router.get('/next', mustLogin, (req, res) => {
+    const skip = String(req.query.skip || '').split(',').map(Number).filter(Boolean).slice(0, 500);
+    const where = ['COALESCE(s.is_closed,0) = 0',
+      `(l.next_call_at IS NULL OR l.next_call_at <= datetime('now','localtime'))`];
+    const args = [];
+    // גם מנהלת מקבלת רק לידים שמשויכים אליה, אחרת היא "גונבת" לידים של טלפניות
+    where.push('l.assigned_user_id = ?'); args.push(req.user.id);
+    if (req.query.group) { where.push('l.group_id = ?'); args.push(Number(req.query.group)); }
+    if (skip.length) where.push(`l.id NOT IN (${skip.map(() => '?').join(',')})`), args.push(...skip);
+    const lead = db.prepare(`${LEAD_SELECT} WHERE ${where.join(' AND ')}
+      ORDER BY CASE WHEN l.next_call_at IS NOT NULL THEN 0 WHEN l.call_count = 0 THEN 1 ELSE 2 END,
+               l.next_call_at, l.last_call_at, l.id LIMIT 1`).get(...args);
+    const left = db.prepare(`SELECT COUNT(*) c FROM tm_leads l LEFT JOIN tm_statuses s ON s.id = l.status_id
+      WHERE ${where.join(' AND ')}`).get(...args).c;
+    res.json({ id: lead?.id ?? null, left });
   });
 
   router.get('/leads/:id', mustLogin, (req, res) => {
@@ -301,17 +355,22 @@ export function telemarketingRouter({ mustLogin, events }) {
     if (statusAfter && !db.prepare('SELECT 1 FROM tm_statuses WHERE id = ?').get(statusAfter))
       return res.status(400).json({ error: 'סטטוס לא קיים' });
     const next = normDT(b.next_call_at);
+    const amount = Math.max(0, Number(b.amount) || 0) || null;
+    const tickets = Math.max(0, Math.round(Number(b.tickets) || 0)) || null;
+    const isPurchase = statusAfter && db.prepare('SELECT is_purchase FROM tm_statuses WHERE id = ?').get(statusAfter)?.is_purchase;
+    if (isPurchase && !amount && !tickets) return res.status(400).json({ error: 'רכישה — יש לרשום סכום או מספר כרטיסים' });
     db.transaction(() => {
-      db.prepare(`INSERT INTO tm_calls(lead_id, user_id, user_name, spoke_with, summary, status_before, status_after, next_call_at)
-        VALUES (?,?,?,?,?,?,?,?)`).run(lead.id, req.user.id, req.user.name, clean(b.spoke_with, 100), summary,
-        lead.status_id, statusAfter, next);
+      db.prepare(`INSERT INTO tm_calls(lead_id, user_id, user_name, spoke_with, summary, status_before, status_after, next_call_at, amount, tickets)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`).run(lead.id, req.user.id, req.user.name, clean(b.spoke_with, 100), summary,
+        lead.status_id, statusAfter, next, amount, tickets);
       db.prepare(`UPDATE tm_leads SET status_id = ?, next_call_at = ?, last_call_at = datetime('now','localtime'),
-        call_count = call_count + 1, updated_at = datetime('now','localtime') WHERE id = ?`).run(statusAfter, next, lead.id);
+        call_count = call_count + 1, purchase_amount = purchase_amount + ?, purchase_tickets = purchase_tickets + ?,
+        updated_at = datetime('now','localtime') WHERE id = ?`).run(statusAfter, next, amount || 0, tickets || 0, lead.id);
       // ליד בלי טלפנית — מי שתיעדה את השיחה הופכת לאחראית עליו
       if (!lead.assigned_user_id) db.prepare('UPDATE tm_leads SET assigned_user_id = ? WHERE id = ?').run(req.user.id, lead.id);
     })();
     audit(req.user.name, 'tm.call.add', 'tm_leads', lead.id, { status_id: lead.status_id },
-      { status_id: statusAfter, spoke_with: b.spoke_with, next_call_at: next });
+      { status_id: statusAfter, spoke_with: b.spoke_with, next_call_at: next, amount, tickets });
     emit();
     res.json({ ok: true });
   });
@@ -321,7 +380,9 @@ export function telemarketingRouter({ mustLogin, events }) {
     if (!c) return res.status(404).json({ error: 'השיחה לא נמצאה' });
     if (!canManage(req) && c.user_id !== req.user.id) return res.status(403).json({ error: 'אפשר למחוק רק שיחה שתיעדת בעצמך' });
     db.prepare('DELETE FROM tm_calls WHERE id = ?').run(c.id);
-    db.prepare('UPDATE tm_leads SET call_count = MAX(call_count - 1, 0) WHERE id = ?').run(c.lead_id);
+    db.prepare(`UPDATE tm_leads SET call_count = MAX(call_count - 1, 0),
+      purchase_amount = MAX(purchase_amount - ?, 0), purchase_tickets = MAX(purchase_tickets - ?, 0) WHERE id = ?`)
+      .run(c.amount || 0, c.tickets || 0, c.lead_id);
     audit(req.user.name, 'tm.call.delete', 'tm_calls', c.id, c, null);
     emit();
     res.json({ ok: true });
@@ -463,15 +524,23 @@ export function telemarketingRouter({ mustLogin, events }) {
         (SELECT COUNT(*) FROM tm_calls c WHERE c.user_id = u.id) AS calls,
         (SELECT COUNT(*) FROM tm_calls c WHERE c.user_id = u.id AND date(c.created_at) = date('now','localtime')) AS calls_today,
         (SELECT COUNT(*) FROM tm_leads l JOIN tm_statuses s ON s.id = l.status_id
-           WHERE l.assigned_user_id = u.id AND s.is_closed = 1) AS closed
-      FROM users u WHERE u.active = 1 ORDER BY u.name`).all()
+           WHERE l.assigned_user_id = u.id AND s.is_closed = 1) AS closed,
+        (SELECT COUNT(DISTINCT c.lead_id) FROM tm_calls c WHERE c.user_id = u.id AND (c.amount > 0 OR c.tickets > 0)) AS buyers,
+        (SELECT COALESCE(SUM(c.amount),0) FROM tm_calls c WHERE c.user_id = u.id) AS amount,
+        (SELECT COALESCE(SUM(c.tickets),0) FROM tm_calls c WHERE c.user_id = u.id) AS tickets,
+        p.email, COALESCE(p.remind, 1) AS remind
+      FROM users u LEFT JOIN tm_prefs p ON p.user_id = u.id WHERE u.active = 1 ORDER BY u.name`).all()
       .filter((r) => r.leads || r.calls || tIds.has(r.id));
     const byStatus = db.prepare(`SELECT s.id, s.name, s.color, COUNT(l.id) c FROM tm_statuses s
       LEFT JOIN tm_leads l ON l.status_id = s.id GROUP BY s.id ORDER BY s.sort, s.id`).all();
     const byGroup = db.prepare(`SELECT g.id, g.name, COUNT(l.id) c FROM tm_groups g
       LEFT JOIN tm_leads l ON l.group_id = g.id GROUP BY g.id ORDER BY g.sort, g.id`).all();
     const unassigned = db.prepare('SELECT COUNT(*) c FROM tm_leads WHERE assigned_user_id IS NULL').get().c;
-    res.json({ rows, byStatus, byGroup, unassigned });
+    const totals = db.prepare(`SELECT COALESCE(SUM(amount),0) amount, COALESCE(SUM(tickets),0) tickets,
+      COUNT(DISTINCT CASE WHEN amount > 0 OR tickets > 0 THEN lead_id END) buyers FROM tm_calls`).get();
+    res.json({ rows, byStatus, byGroup, unassigned, totals,
+      reminder: { on: getSetting('tm_reminder_on') === '1', hour: Number(getSetting('tm_reminder_hour') || 8),
+        mailReady: mailReady(), last: getSetting('tm_reminder_last') } });
   });
 
   // ייצוא בדיוק של מה שמסונן כרגע
@@ -489,7 +558,8 @@ export function telemarketingRouter({ mustLogin, events }) {
       const o = {
         'שם': r.name || '', 'טלפון': r.phone || '', 'טלפון נוסף': r.phone2 || '', 'מייל': r.email || '',
         'עיר': r.city || '', 'כתובת': r.address || '', 'קבוצה': r.group_name || '', 'סטטוס': r.status_name || '',
-        'טלפנית': r.assigned_name || '', 'מספר שיחות': r.call_count, 'שיחה אחרונה': r.last_call_at || '',
+        'טלפנית': r.assigned_name || '', 'סכום רכישה': r.purchase_amount || '', 'כרטיסים': r.purchase_tickets || '',
+        'מספר שיחות': r.call_count, 'שיחה אחרונה': r.last_call_at || '',
         'מי דיברה בשיחה האחרונה': c.spoke_with || '', 'מה נאמר בשיחה האחרונה': c.summary || '',
         'לחזור בתאריך': r.next_call_at || '', 'הערות': r.notes || '',
       };
@@ -515,7 +585,7 @@ export function telemarketingRouter({ mustLogin, events }) {
       if (db.prepare(`SELECT 1 FROM ${table} WHERE name = ?`).get(name)) return res.status(409).json({ error: `${label} בשם הזה כבר קיים/ת` });
       const sort = (db.prepare(`SELECT MAX(sort) m FROM ${table}`).get().m ?? 0) + 1;
       const r = table === 'tm_statuses'
-        ? db.prepare('INSERT INTO tm_statuses(name, color, sort, is_closed) VALUES (?,?,?,?)').run(name, clean(req.body?.color, 9) || '#6b7a90', sort, req.body?.is_closed ? 1 : 0)
+        ? db.prepare('INSERT INTO tm_statuses(name, color, sort, is_closed, is_purchase) VALUES (?,?,?,?,?)').run(name, clean(req.body?.color, 9) || '#6b7a90', sort, req.body?.is_closed ? 1 : 0, req.body?.is_purchase ? 1 : 0)
         : db.prepare('INSERT INTO tm_groups(name, sort) VALUES (?,?)').run(name, sort);
       audit(req.user.name, `tm.${path}.create`, table, r.lastInsertRowid, null, { name });
       emit();
@@ -537,6 +607,7 @@ export function telemarketingRouter({ mustLogin, events }) {
       if (table === 'tm_statuses') {
         if (b.color !== undefined) upd.color = clean(b.color, 9) || '#6b7a90';
         if (b.is_closed !== undefined) upd.is_closed = b.is_closed ? 1 : 0;
+        if (b.is_purchase !== undefined) upd.is_purchase = b.is_purchase ? 1 : 0;
       }
       if (!Object.keys(upd).length) return res.json({ ok: true });
       db.prepare(`UPDATE ${table} SET ${Object.keys(upd).map((k) => `${k}=@${k}`).join(', ')} WHERE id=@id`).run({ ...upd, id: row.id });
@@ -546,5 +617,117 @@ export function telemarketingRouter({ mustLogin, events }) {
     });
   }
 
+  // ---- תסריט שיחה ----
+  router.put('/script', mustLogin, mustTmManage, (req, res) => {
+    const opening = String(req.body?.opening ?? '').slice(0, 8000);
+    const objections = (Array.isArray(req.body?.objections) ? req.body.objections : [])
+      .map((o) => ({ q: String(o?.q ?? '').trim().slice(0, 300), a: String(o?.a ?? '').trim().slice(0, 2000) }))
+      .filter((o) => o.q || o.a).slice(0, 40);
+    const before = readScript();
+    setSetting('tm_script_opening', opening);
+    setSetting('tm_script_objections', JSON.stringify(objections));
+    audit(req.user.name, 'tm.script.update', 'settings', 'tm_script', before, { opening, objections });
+    res.json({ ok: true, script: readScript() });
+  });
+
+  // ---- תזכורת בוקר ----
+  router.put('/prefs/:userId', mustLogin, mustTmManage, (req, res) => {
+    const uid = Number(req.params.userId);
+    if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(uid)) return res.status(404).json({ error: 'המשתמשת לא נמצאה' });
+    const email = clean(req.body?.email, 200);
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'כתובת המייל לא תקינה' });
+    const cur = db.prepare('SELECT * FROM tm_prefs WHERE user_id = ?').get(uid);
+    const remind = req.body?.remind !== undefined ? (req.body.remind ? 1 : 0) : (cur?.remind ?? 1);
+    const em = req.body?.email !== undefined ? email : (cur?.email ?? null);
+    db.prepare(`INSERT INTO tm_prefs(user_id, email, remind) VALUES (?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET email = excluded.email, remind = excluded.remind`).run(uid, em, remind);
+    audit(req.user.name, 'tm.prefs.update', 'tm_prefs', uid, cur || null, { email: em, remind });
+    res.json({ ok: true });
+  });
+
+  router.put('/reminder', mustLogin, mustTmManage, (req, res) => {
+    if (req.body?.on !== undefined) setSetting('tm_reminder_on', req.body.on ? '1' : '0');
+    if (req.body?.hour !== undefined) {
+      const h = Math.round(Number(req.body.hour));
+      if (!(h >= 5 && h <= 22)) return res.status(400).json({ error: 'שעה בין 5 ל-22' });
+      setSetting('tm_reminder_hour', String(h));
+    }
+    res.json({ ok: true });
+  });
+
+  // שליחה עכשיו — לבדיקה. only = מזהה טלפנית אחת (אחרת לכולן)
+  router.post('/reminder/send-now', mustLogin, mustTmManage, async (req, res) => {
+    try { res.json(await sendTmReminders({ only: req.body?.only ? Number(req.body.only) : null, siteUrl: siteUrl(req) })); }
+    catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   return router;
+}
+
+const siteUrl = (req) => process.env.RENDER_EXTERNAL_URL || (req ? `${req.protocol}://${req.get('host')}` : '');
+
+// מה כל טלפנית צריכה לעשות היום: חזרות שנקבעו עד סוף היום + כמה לידים חדשים מחכים לה
+export function remindersFor(userId) {
+  const due = db.prepare(`${LEAD_SELECT}
+    WHERE l.assigned_user_id = ? AND COALESCE(s.is_closed,0) = 0 AND l.next_call_at IS NOT NULL
+      AND l.next_call_at < datetime('now','localtime','+1 day','start of day')
+    ORDER BY l.next_call_at LIMIT 200`).all(userId);
+  const fresh = db.prepare(`SELECT COUNT(*) c FROM tm_leads l LEFT JOIN tm_statuses s ON s.id = l.status_id
+    WHERE l.assigned_user_id = ? AND COALESCE(s.is_closed,0) = 0 AND l.call_count = 0 AND l.next_call_at IS NULL`).get(userId).c;
+  const lastCall = db.prepare('SELECT summary FROM tm_calls WHERE lead_id = ? ORDER BY id DESC LIMIT 1');
+  return { due: due.map((l) => ({ ...l, last_summary: lastCall.get(l.id)?.summary || '' })), fresh };
+}
+
+const h = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+export function reminderHtml(name, { due, fresh }, url) {
+  const n = new Date();
+  const today = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+  const rows = due.map((l) => {
+    const d = String(l.next_call_at);
+    const when = d.slice(0, 10) < today ? `באיחור (${d.slice(8, 10)}/${d.slice(5, 7)})` : d.slice(11, 16);
+    return `<tr><td style="padding:6px 10px;border-bottom:1px solid #eee">${h(when)}</td>
+      <td style="padding:6px 10px;border-bottom:1px solid #eee"><b>${h(l.name || '')}</b></td>
+      <td style="padding:6px 10px;border-bottom:1px solid #eee;direction:ltr;text-align:right">${h(l.phone || '')}</td>
+      <td style="padding:6px 10px;border-bottom:1px solid #eee;color:#666">${h(l.last_summary.slice(0, 120))}</td></tr>`;
+  }).join('');
+  return `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:15px;color:#222">
+    <p>בוקר טוב ${h(name)},</p>
+    ${due.length ? `<p>${due.length === 1 ? 'היום צריך לחזור <b>לליד אחד</b>:' : `היום צריך לחזור ל-<b>${due.length}</b> לידים:`}</p>
+      <table style="border-collapse:collapse;font-size:14px">${rows}</table>` : '<p>אין היום חזרות מתוכננות.</p>'}
+    ${fresh ? `<p>${fresh === 1 ? 'ועוד <b>ליד חדש אחד</b> מחכה' : `ועוד <b>${fresh}</b> לידים חדשים מחכים`} לשיחה ראשונה.</p>` : ''}
+    ${url ? `<p><a href="${h(url)}/telemarketing.html" style="background:#111;color:#fff;padding:10px 22px;border-radius:999px;text-decoration:none;display:inline-block">לכניסה לטלפנות</a></p>` : ''}
+    <p style="color:#888;font-size:12px">אמא במשמרת · טלפנות מכירה סינית</p></div>`;
+}
+
+export async function sendTmReminders({ only = null, siteUrl: url = '' } = {}) {
+  if (!mailReady()) throw new Error('המייל לא מחובר — מחברים בלשונית "חיבורים" במערכת');
+  const list = db.prepare(`SELECT u.id, u.name, p.email FROM tm_prefs p JOIN users u ON u.id = p.user_id
+    WHERE u.active = 1 AND p.email IS NOT NULL AND p.email != '' ${only ? 'AND u.id = ?' : 'AND p.remind = 1'}`).all(...(only ? [only] : []));
+  const results = [];
+  for (const u of list) {
+    const r = remindersFor(u.id);
+    // בשליחה האוטומטית לא שולחים מייל ריק; בבדיקה ידנית כן, כדי לראות שהמייל מגיע
+    if (!only && !r.due.length && !r.fresh) { results.push({ name: u.name, sent: false, reason: 'אין לה מה לעשות היום' }); continue; }
+    try {
+      await sendMailTo({ to: u.email, subject: r.due.length ? (r.due.length === 1 ? 'היום: ליד אחד לחזור אליו' : `היום: ${r.due.length} לידים לחזור אליהם`) : 'הלידים שלך לטלפנות', html: reminderHtml(u.name, r, url) });
+      results.push({ name: u.name, sent: true, due: r.due.length, fresh: r.fresh });
+    } catch (e) { results.push({ name: u.name, sent: false, reason: e.message }); }
+  }
+  audit('מערכת', 'tm.reminder.send', 'tm_prefs', null, null, { only, results });
+  return { results };
+}
+
+// בדיקה כל 10 דקות; התאריך האחרון נשמר במסד כדי שהפעלה מחדש של השרת לא תשלח פעמיים
+export function scheduleTmReminders() {
+  setInterval(() => {
+    if (getSetting('tm_reminder_on') !== '1' || !mailReady()) return;
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const hour = Number(getSetting('tm_reminder_hour') || 8);
+    if (now.getHours() < hour || getSetting('tm_reminder_last') === today) return;
+    if (now.getHours() >= hour + 4) return; // אם השרת היה למטה בשעת השליחה — לא שולחים באיחור של חצי יום
+    setSetting('tm_reminder_last', today);
+    sendTmReminders({ siteUrl: process.env.RENDER_EXTERNAL_URL || '' }).catch((e) => console.error('תזכורת טלפנות נכשלה:', e.message));
+  }, 10 * 60 * 1000);
 }

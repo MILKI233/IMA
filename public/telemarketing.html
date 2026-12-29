@@ -32,7 +32,8 @@
 <nav class="c-nav" id="tmNav">
     <button data-tab="leads" class="active">הלידים</button>
     <button data-tab="import" class="mgr-only">ייבוא אקסל</button>
-    <button data-tab="summary" class="mgr-only">סיכום טלפניות</button>
+    <button data-tab="summary" class="mgr-only">סיכום ותזכורות</button>
+    <button data-tab="script" class="mgr-only">תסריט שיחה</button>
     <button data-tab="settings" class="mgr-only">קבוצות וסטטוסים</button>
 </nav>
 
@@ -41,6 +42,10 @@
 <!-- ===== לידים ===== -->
 <section class="c-section active" id="tab-leads">
     <div class="card">
+        <div class="tm-next-row">
+            <button class="tm-next-btn" id="nextBtn">▶ הליד הבא</button>
+            <span class="hint" id="nextHint">לוחצים ומקבלים את מי להתקשר עכשיו: קודם מי שהגיע זמן לחזור אליה, אחר כך לידים חדשים.</span>
+        </div>
         <div class="tm-status-chips" id="statusChips"></div>
         <div class="tm-filters">
             <input id="fQ" class="search-box" type="search" placeholder="🔍 חיפוש שם / טלפון / עיר">
@@ -106,10 +111,37 @@
     <div class="card">
         <h2>סיכום לפי טלפנית</h2>
         <div class="stat-row" id="sumStats"></div>
-        <table class="tm-table" id="sumTable"></table>
+        <div class="tm-table-wrap"><table class="tm-table" id="sumTable"></table></div>
         <h3 class="tm-sub">לפי קבוצה</h3>
         <div class="stat-row" id="sumGroups"></div>
     </div>
+    <div class="card">
+        <h2>תזכורת בוקר במייל</h2>
+        <p class="hint">כל בוקר כל טלפנית מקבלת מייל עם רשימת מי שצריך לחזור אליהן היום וכמה לידים חדשים מחכים לה. טלפנית שאין לה מה לעשות באותו יום לא מקבלת מייל. את כתובת המייל של כל טלפנית ממלאים בטבלה למעלה.</p>
+        <div id="remMail" class="err-line"></div>
+        <div class="row">
+            <label class="tm-check"><input type="checkbox" id="remOn"> לשלוח כל בוקר</label>
+            <label class="tm-check">בשעה <select id="remHour"></select></label>
+            <button class="btn secondary" id="remSendNow">שליחה עכשיו לכולן (בדיקה)</button>
+        </div>
+        <div id="remResult" class="tm-result hidden"></div>
+    </div>
+</section>
+
+<!-- ===== תסריט ===== -->
+<section class="c-section" id="tab-script">
+    <div class="card">
+        <h2>פתיחת השיחה</h2>
+        <p class="hint">מה הטלפנית אומרת בהתחלה. הוא מופיע בכרטיס הליד מעל טופס השיחה. אפשר לכתוב {שם} ובכרטיס יופיע שם הליד, ו-{טלפנית} יוחלף בשם הטלפנית.</p>
+        <textarea id="scOpening" rows="7" class="tm-textarea"></textarea>
+    </div>
+    <div class="card">
+        <h2>תשובות להתנגדויות</h2>
+        <p class="hint">מה עונים כשאומרים "אין לי זמן", "כבר קניתי" וכו'. בכרטיס הליד הטלפנית לוחצת על ההתנגדות ורואה את התשובה.</p>
+        <div id="scObjections" class="tm-list"></div>
+        <button class="btn secondary" id="scAdd">➕ התנגדות נוספת</button>
+    </div>
+    <div class="row"><button class="btn" id="scSave">שמירת התסריט</button><span id="scSaved" class="hint"></span></div>
 </section>
 
 <!-- ===== הגדרות ===== -->
@@ -122,9 +154,9 @@
     </div>
     <div class="card">
         <h2>סטטוסים של ליד</h2>
-        <p class="hint">"סגור" = הטיפול בליד הסתיים (רכשה / לא מעוניינת). לידים סגורים יורדים לתחתית הרשימה ולא מופיעים ב"רק פתוחים". הסטטוס הראשון ברשימה ניתן לכל ליד חדש.</p>
+        <p class="hint">"סגור" = הטיפול בליד הסתיים (רכשה / לא מעוניינת). לידים סגורים יורדים לתחתית הרשימה ולא מופיעים ב"רק פתוחים". "רכישה" = כשבוחרים אותו בשיחה הטלפנית רושמת סכום וכרטיסים. הסטטוס הראשון ברשימה ניתן לכל ליד חדש.</p>
         <div id="statusList" class="tm-list"></div>
-        <div class="row"><input id="newStatus" placeholder="שם סטטוס חדש"><input type="color" id="newStatusColor" value="#2f79cf"><label class="tm-check"><input type="checkbox" id="newStatusClosed"> סגור</label><button class="btn" id="addStatusBtn">הוספה</button></div>
+        <div class="row"><input id="newStatus" placeholder="שם סטטוס חדש"><input type="color" id="newStatusColor" value="#2f79cf"><label class="tm-check"><input type="checkbox" id="newStatusClosed"> סגור</label><label class="tm-check"><input type="checkbox" id="newStatusPurchase"> רכישה</label><button class="btn" id="addStatusBtn">הוספה</button></div>
     </div>
 </section>
 
@@ -140,6 +172,15 @@
             <span class="badge" id="lmStatusBadge"></span>
             <span class="hint" id="lmMeta"></span>
         </div>
+        <div class="tm-nextbar hidden" id="lmNextBar">
+            <span id="lmNextLeft"></span>
+            <button class="btn secondary" id="lmSkip">דלגי על הליד ←</button>
+        </div>
+        <details class="tm-script" id="lmScript">
+            <summary>📜 תסריט שיחה</summary>
+            <div class="tm-script-open" id="lmScriptOpen"></div>
+            <div class="tm-obj" id="lmScriptObj"></div>
+        </details>
         <div class="biz-fields" id="lmFields"></div>
         <div id="lmExtra"></div>
 
@@ -154,6 +195,10 @@
                 <label>סטטוס אחרי השיחה <select id="cfStatus"></select></label>
                 <label>לחזור אליה <input type="datetime-local" id="cfNext"></label>
                 <span class="tm-quick" id="cfQuick"></span>
+            </div>
+            <div class="tm-callform-row tm-purchase hidden" id="cfPurchase">
+                <label>סכום (₪) <input type="number" id="cfAmount" min="0" step="1" inputmode="numeric"></label>
+                <label>כמה כרטיסים <input type="number" id="cfTickets" min="0" step="1" inputmode="numeric"></label>
             </div>
             <button class="btn" id="cfSave">שמירת השיחה</button>
             <div class="err-line" id="cfErr"></div>

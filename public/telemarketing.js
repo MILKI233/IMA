@@ -6,6 +6,8 @@ const SELECTED = new Set();
 let STATUS_FILTER = '';
 let CURRENT = null;      // הליד הפתוח בכרטיס
 let IMPORT_DATA = null;  // הקובץ בבסיס 64 בין התצוגה המקדימה לייבוא
+let NEXT_MODE = false;   // הכרטיס נפתח דרך "הליד הבא"
+let NEXT_SKIP = [];      // לידים שכבר עברו בסבב הזה (דילגה או תיעדה)
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -37,6 +39,7 @@ const nowLocal = () => {
 };
 const toInput = (dt) => (dt ? String(dt).replace(' ', 'T').slice(0, 16) : '');
 const statusById = (id) => META.statuses.find((s) => s.id === id);
+const money = (n) => (Number(n) ? '₪' + Math.round(Number(n)).toLocaleString('he-IL') : '');
 
 /* ---------- כניסה ---------- */
 function initLogin() {
@@ -166,7 +169,8 @@ const FIELD_DEFS = [
     ['name', 'שם'], ['phone', 'טלפון'], ['phone2', 'טלפון נוסף'], ['email', 'מייל'], ['city', 'עיר'], ['address', 'כתובת'],
 ];
 
-async function openLead(id) {
+async function openLead(id, opts = {}) {
+    if (!opts.next) NEXT_MODE = false;
     const { lead, calls } = await api('/api/tm/leads/' + id);
     CURRENT = lead;
     $('#lmTitle').textContent = lead.name || lead.phone || 'ליד';
@@ -177,7 +181,13 @@ async function openLead(id) {
     const st = statusById(lead.status_id);
     $('#lmStatusBadge').textContent = st ? st.name : '';
     $('#lmStatusBadge').style.cssText = st ? `background:${st.color};color:#fff` : '';
-    $('#lmMeta').textContent = [lead.call_count ? `${lead.call_count} שיחות` : 'עוד לא היו שיחות', lead.last_call_at ? `אחרונה ${fmt(lead.last_call_at)}` : ''].filter(Boolean).join(' · ');
+    $('#lmMeta').textContent = [lead.call_count ? `${lead.call_count} שיחות` : 'עוד לא היו שיחות', lead.last_call_at ? `אחרונה ${fmt(lead.last_call_at)}` : '',
+        lead.purchase_amount || lead.purchase_tickets ? `רכשה: ${[money(lead.purchase_amount), lead.purchase_tickets ? lead.purchase_tickets + ' כרטיסים' : ''].filter(Boolean).join(', ')}` : '']
+        .filter(Boolean).join(' · ');
+    $('#lmNextBar').classList.toggle('hidden', !NEXT_MODE);
+    if (NEXT_MODE) $('#lmNextLeft').textContent = opts.left > 1 ? `מצב "הליד הבא" · עוד ${opts.left - 1} מחכים אחרי הליד הזה` : 'מצב "הליד הבא" · זה הליד האחרון שמחכה כרגע';
+    $('#cfSave').textContent = NEXT_MODE ? 'שמירה ומעבר לליד הבא ▶' : 'שמירת השיחה';
+    renderScriptBox(lead);
 
     const groups = META.groups.filter((g) => g.active || g.id === lead.group_id);
     const selGroup = `<select data-f="group_id"><option value="">— בלי קבוצה —</option>${groups.map((g) =>
@@ -222,6 +232,9 @@ async function openLead(id) {
     $('#cfStatus').value = lead.status_id || '';
     $('#cfNext').value = toInput(lead.next_call_at);
     $('#cfErr').textContent = '';
+    $('#cfAmount').value = '';
+    $('#cfTickets').value = '';
+    togglePurchase();
     $('#cfQuick').innerHTML = [['מחר', 1], ['בעוד 3 ימים', 3], ['בשבוע הבא', 7], ['בלי', 0]]
         .map(([t, d]) => `<button type="button" data-d="${d}">${t}</button>`).join('');
     $('#cfQuick').querySelectorAll('button').forEach((b) => b.onclick = () => {
@@ -239,6 +252,7 @@ async function openLead(id) {
                 ${c.spoke_with ? `<span>דיברה עם: ${esc(c.spoke_with)}</span>` : ''}
                 ${c.after_name ? `<span class="st-pill" style="background:${esc(c.after_color)}">${esc(c.after_name)}</span>` : ''}
                 ${c.next_call_at ? `<span>לחזור: ${fmt(c.next_call_at)}</span>` : ''}
+                ${c.amount || c.tickets ? `<span class="tm-money">🎟 ${[money(c.amount), c.tickets ? c.tickets + ' כרטיסים' : ''].filter(Boolean).join(', ')}</span>` : ''}
             </div>
             ${c.summary ? `<div class="txt">${esc(c.summary)}</div>` : ''}
             ${(META.canManage || c.user_id === META.me.id) ? `<button class="del" data-id="${c.id}">מחיקה</button>` : ''}
@@ -252,13 +266,55 @@ async function openLead(id) {
     setTimeout(() => $('#cfSummary').focus(), 50);
 }
 
+function fillScript(text, lead) {
+    return String(text || '').replaceAll('{שם}', lead.name || '').replaceAll('{טלפנית}', META.me.name || '');
+}
+function renderScriptBox(lead) {
+    const sc = META.script || {};
+    const has = (sc.opening || '').trim() || (sc.objections || []).length;
+    $('#lmScript').style.display = has ? '' : 'none';
+    $('#lmScriptOpen').textContent = fillScript(sc.opening, lead);
+    $('#lmScriptObj').innerHTML = (sc.objections || []).map((o) =>
+        `<details><summary>"${esc(o.q)}"</summary><div class="a">${esc(fillScript(o.a, lead))}</div></details>`).join('');
+    // טלפנית שמשתמשת בתסריט — פתוח כברירת מחדל בשיחה הראשונה, סגור בחזרות כדי לא להעמיס
+    $('#lmScript').open = !lead.call_count;
+}
+
+function togglePurchase() {
+    const st = statusById(Number($('#cfStatus').value));
+    $('#cfPurchase').classList.toggle('hidden', !(st && st.is_purchase));
+}
+
+/* ---------- הליד הבא ---------- */
+async function goNext() {
+    const btn = $('#nextBtn');
+    btn.disabled = true;
+    try {
+        const r = await api('/api/tm/next?skip=' + NEXT_SKIP.join(','));
+        if (!r.id) {
+            NEXT_MODE = false;
+            $('#leadModal').classList.add('hidden');
+            const msg = NEXT_SKIP.length ? 'סיימת את כל הלידים שמחכים כרגע 👏' : 'אין כרגע לידים שמחכים לך. לידים עם מועד חזרה עתידי יופיעו כשיגיע הזמן.';
+            NEXT_SKIP = [];
+            alert(msg);
+            loadLeads();
+            return;
+        }
+        NEXT_MODE = true;
+        await openLead(r.id, { next: true, left: r.left });
+    } catch (e) { alert(e.message); }
+    finally { btn.disabled = false; }
+}
+
 async function saveCall() {
     const who = $('#cfWhoOther').value.trim() || $('#cfWho .on')?.textContent || '';
     try {
         await api(`/api/tm/leads/${CURRENT.id}/calls`, {
             method: 'POST',
-            body: { spoke_with: who, summary: $('#cfSummary').value, status_id: $('#cfStatus').value, next_call_at: $('#cfNext').value },
+            body: { spoke_with: who, summary: $('#cfSummary').value, status_id: $('#cfStatus').value, next_call_at: $('#cfNext').value,
+                amount: $('#cfAmount').value, tickets: $('#cfTickets').value },
         });
+        if (NEXT_MODE) { NEXT_SKIP.push(CURRENT.id); loadLeads(); return goNext(); }
         await loadLeads();
         openLead(CURRENT.id);
     } catch (e) { $('#cfErr').textContent = e.message; }
@@ -330,9 +386,30 @@ async function loadSummary() {
     $('#sumStats').innerHTML = `<div class="stat-card"><div class="stat-num">${total}</div><div class="stat-label">לידים</div></div>` +
         `<div class="stat-card ${s.unassigned ? 'alert' : ''}"><div class="stat-num">${s.unassigned}</div><div class="stat-label">לא משויכים</div></div>` +
         s.byStatus.map((x) => `<div class="stat-card"><div class="stat-num" style="color:${esc(x.color)}">${x.c}</div><div class="stat-label">${esc(x.name)}</div></div>`).join('');
-    $('#sumTable').innerHTML = `<thead><tr><th>טלפנית</th><th>לידים</th><th>עוד לא נגעה</th><th>שיחות</th><th>שיחות היום</th><th>טופלו עד הסוף</th></tr></thead><tbody>` +
-        (s.rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${r.leads}</td><td>${r.untouched}</td><td>${r.calls}</td><td>${r.calls_today}</td><td>${r.closed}</td></tr>`).join('')
-            || '<tr><td colspan="6" class="empty">אין עדיין טלפניות. מוסיפים במסך "ניהול והרשאות" עם התפקיד "טלפנית".</td></tr>') + '</tbody>';
+    $('#sumStats').innerHTML += `<div class="stat-card"><div class="stat-num tm-money">${money(s.totals.amount) || '₪0'}</div><div class="stat-label">נמכר בטלפנות</div></div>` +
+        `<div class="stat-card"><div class="stat-num">${s.totals.tickets}</div><div class="stat-label">כרטיסים</div></div>` +
+        `<div class="stat-card"><div class="stat-num">${s.totals.buyers}</div><div class="stat-label">רוכשות</div></div>`;
+    $('#sumTable').innerHTML = `<thead><tr><th>טלפנית</th><th>לידים</th><th>עוד לא נגעה</th><th>שיחות</th><th>שיחות היום</th><th>טופלו עד הסוף</th>
+        <th>רוכשות</th><th>סכום</th><th>כרטיסים</th><th>מייל לתזכורת</th><th>תזכורת</th></tr></thead><tbody>` +
+        (s.rows.map((r) => `<tr data-uid="${r.id}"><td>${esc(r.name)}</td><td>${r.leads}</td><td>${r.untouched}</td><td>${r.calls}</td><td>${r.calls_today}</td><td>${r.closed}</td>
+            <td>${r.buyers || ''}</td><td class="tm-money">${money(r.amount)}</td><td>${r.tickets || ''}</td>
+            <td><input class="em" type="email" value="${esc(r.email || '')}" placeholder="name@gmail.com"></td>
+            <td><input type="checkbox" class="rm" ${r.remind ? 'checked' : ''}></td></tr>`).join('')
+            || '<tr><td colspan="11" class="empty">אין עדיין טלפניות. מוסיפים במסך "ניהול והרשאות" עם התפקיד "טלפנית".</td></tr>') + '</tbody>';
+    $('#sumTable').querySelectorAll('tr[data-uid]').forEach((tr) => {
+        const save = async (body, el) => {
+            try { await api('/api/tm/prefs/' + tr.dataset.uid, { method: 'PUT', body }); el.style.outline = '2px solid #2e8b57'; setTimeout(() => (el.style.outline = ''), 900); }
+            catch (e) { alert(e.message); }
+        };
+        const em = tr.querySelector('.em'), rm = tr.querySelector('.rm');
+        em.onchange = () => save({ email: em.value }, em);
+        rm.onchange = () => save({ remind: rm.checked }, rm);
+    });
+    const rem = s.reminder;
+    $('#remOn').checked = rem.on;
+    $('#remHour').innerHTML = Array.from({ length: 18 }, (_, i) => i + 5).map((h) => `<option ${h === rem.hour ? 'selected' : ''} value="${h}">${String(h).padStart(2, '0')}:00</option>`).join('');
+    $('#remMail').textContent = rem.mailReady ? '' : '⚠ המייל של המערכת עוד לא מחובר, ולכן לא יישלחו תזכורות. מחברים בלשונית "חיבורים" במערכת המשימות.';
+    $('#remMail').insertAdjacentHTML('beforeend', rem.last ? `<span class="hint"> נשלח לאחרונה: ${fmt(rem.last, false)}</span>` : '');
     $('#sumGroups').innerHTML = s.byGroup.map((g) => `<div class="stat-card"><div class="stat-num">${g.c}</div><div class="stat-label">${esc(g.name)}</div></div>`).join('');
 }
 
@@ -347,6 +424,7 @@ function renderSettings() {
         <input type="color" value="${esc(s.color)}" data-f="color">
         <input type="text" value="${esc(s.name)}" data-f="name">
         <label class="tm-check"><input type="checkbox" data-f="is_closed" ${s.is_closed ? 'checked' : ''}> סגור</label>
+        <label class="tm-check"><input type="checkbox" data-f="is_purchase" ${s.is_purchase ? 'checked' : ''}> רכישה</label>
         <label class="tm-check"><input type="checkbox" data-f="active" ${s.active ? 'checked' : ''}> פעיל</label>
         <input type="number" data-f="sort" value="${s.sort}" style="width:64px" title="סדר"></div>`).join('');
     for (const [box, path] of [['#groupList', 'groups'], ['#statusList', 'statuses']]) {
@@ -357,6 +435,33 @@ function renderSettings() {
             catch (e) { alert(e.message); }
         }));
     }
+}
+
+/* ---------- עריכת תסריט ---------- */
+function renderScriptEditor() {
+    const sc = META.script || { opening: '', objections: [] };
+    $('#scOpening').value = sc.opening || '';
+    $('#scObjections').innerHTML = '';
+    (sc.objections || []).forEach(addObjectionRow);
+    if (!(sc.objections || []).length) addObjectionRow();
+    $('#scSaved').textContent = '';
+}
+function addObjectionRow(o = { q: '', a: '' }) {
+    const div = document.createElement('div');
+    div.className = 'it obj';
+    div.innerHTML = `<input type="text" class="q" placeholder='מה היא אומרת? למשל "אין לי זמן"' value="${esc(o.q)}">
+        <textarea class="a" rows="2" placeholder="מה עונים">${esc(o.a)}</textarea>
+        <button type="button" title="מחיקה">✕</button>`;
+    div.querySelector('button').onclick = () => div.remove();
+    $('#scObjections').appendChild(div);
+}
+async function saveScript() {
+    const objections = [...$('#scObjections').querySelectorAll('.it')].map((d) => ({ q: d.querySelector('.q').value, a: d.querySelector('.a').value }));
+    try {
+        const r = await api('/api/tm/script', { method: 'PUT', body: { opening: $('#scOpening').value, objections } });
+        META.script = r.script;
+        $('#scSaved').textContent = '✔ נשמר. הטלפניות יראו את התסריט החדש בכרטיס הבא שהן פותחות.';
+    } catch (e) { alert(e.message); }
 }
 
 async function addListItem(path, body) {
@@ -372,6 +477,7 @@ function wire() {
         if (b.dataset.tab === 'import') loadImports();
         if (b.dataset.tab === 'summary') loadSummary();
         if (b.dataset.tab === 'settings') renderSettings();
+        if (b.dataset.tab === 'script') renderScriptEditor();
         if (b.dataset.tab === 'leads') loadLeads();
     });
     let t;
@@ -416,10 +522,25 @@ function wire() {
         try { const r = await api('/api/tm/leads', { method: 'POST', body: { name, phone } }); await loadLeads(); openLead(r.id); }
         catch (e) { alert(e.message); }
     };
-    $('#lmClose').onclick = () => $('#leadModal').classList.add('hidden');
+    $('#lmClose').onclick = () => { NEXT_MODE = false; $('#leadModal').classList.add('hidden'); };
     $('#leadModal').onclick = (e) => { if (e.target.id === 'leadModal') $('#leadModal').classList.add('hidden'); };
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#leadModal').classList.add('hidden'); });
     $('#cfSave').onclick = saveCall;
+    $('#cfStatus').addEventListener('change', togglePurchase);
+    $('#nextBtn').onclick = () => { NEXT_SKIP = []; goNext(); };
+    $('#lmSkip').onclick = () => { NEXT_SKIP.push(CURRENT.id); goNext(); };
+    $('#scAdd').onclick = () => addObjectionRow();
+    $('#scSave').onclick = saveScript;
+    $('#remOn').onchange = async () => { try { await api('/api/tm/reminder', { method: 'PUT', body: { on: $('#remOn').checked } }); } catch (e) { alert(e.message); } };
+    $('#remHour').onchange = async () => { try { await api('/api/tm/reminder', { method: 'PUT', body: { hour: Number($('#remHour').value) } }); } catch (e) { alert(e.message); } };
+    $('#remSendNow').onclick = async () => {
+        if (!confirm('לשלוח עכשיו מייל תזכורת לכל הטלפניות שיש להן כתובת מייל וסימון תזכורת?')) return;
+        try {
+            const r = await api('/api/tm/reminder/send-now', { method: 'POST', body: {} });
+            $('#remResult').innerHTML = r.results.length ? r.results.map((x) => `${esc(x.name)}: ${x.sent ? '✔ נשלח' : '✖ ' + esc(x.reason)}`).join('<br>') : 'אין טלפניות עם כתובת מייל.';
+            $('#remResult').classList.remove('hidden');
+        } catch (e) { alert(e.message); }
+    };
     $('#cfWhoOther').addEventListener('input', () => $('#cfWho').querySelectorAll('button').forEach((x) => x.classList.remove('on')));
     $('#lmDelete').onclick = async () => {
         if (!confirm('למחוק את הליד וכל השיחות שלו? אי אפשר לשחזר.')) return;
@@ -430,7 +551,7 @@ function wire() {
     $('#impCommit').onclick = commitImport;
     $('#addGroupBtn').onclick = async () => { if (await addListItem('groups', { name: $('#newGroup').value })) $('#newGroup').value = ''; };
     $('#addStatusBtn').onclick = async () => {
-        if (await addListItem('statuses', { name: $('#newStatus').value, color: $('#newStatusColor').value, is_closed: $('#newStatusClosed').checked }))
+        if (await addListItem('statuses', { name: $('#newStatus').value, color: $('#newStatusColor').value, is_closed: $('#newStatusClosed').checked, is_purchase: $('#newStatusPurchase').checked }))
             $('#newStatus').value = '';
     };
     $('#logoutBtn').onclick = async () => {

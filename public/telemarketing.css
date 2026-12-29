@@ -68,8 +68,37 @@ table.tm-table input[type=checkbox] { width: auto; margin: 0; }
 .tm-list .it.off { opacity: .55; }
 .tm-list .it input[type=color] { width: 40px; height: 32px; padding: 0; }
 
+/* הליד הבא */
+.tm-next-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 14px; }
+.tm-next-btn { background: var(--c-dark); color: #fff; border: none; border-radius: 999px; padding: 12px 28px;
+    font: inherit; font-size: 1.05rem; font-weight: 700; cursor: pointer; }
+.tm-next-btn:disabled { opacity: .6; cursor: default; }
+.tm-nextbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+    background: #eef4fb; border-radius: 12px; padding: 8px 14px; margin-bottom: 12px; font-size: .9rem; }
+
+/* תסריט */
+.tm-script { background: #fff8ec; border: 1px solid #f1e0bd; border-radius: 14px; padding: 10px 14px; margin-bottom: 14px; }
+.tm-script summary { cursor: pointer; font-weight: 700; }
+.tm-script-open { white-space: pre-wrap; line-height: 1.7; margin-top: 10px; }
+.tm-obj { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.tm-obj details { background: #fff; border-radius: 10px; padding: 6px 12px; border: 1px solid #f1e0bd; }
+.tm-obj summary { font-weight: 600; font-size: .9rem; }
+.tm-obj .a { white-space: pre-wrap; line-height: 1.6; padding: 6px 0 2px; font-size: .9rem; }
+.tm-textarea { width: 100%; border-radius: 10px; border: 1px solid #e3e8f0; padding: 10px; font: inherit; resize: vertical; line-height: 1.6; }
+.tm-list .it.obj { align-items: start; }
+.tm-list .it.obj input { flex: 1 1 200px; }
+.tm-list .it.obj textarea { flex: 2 1 280px; border-radius: 8px; border: 1px solid #e3e8f0; padding: 6px 8px; font: inherit; resize: vertical; }
+.tm-list .it.obj button { border: none; background: none; color: #c1362f; cursor: pointer; }
+
+/* רכישה */
+.tm-purchase { background: #e9f6ef; border-radius: 10px; padding: 8px 10px; }
+.tm-purchase input { width: 120px; }
+.tm-money { color: #2e8b57; font-weight: 700; }
+table.tm-table td input.em { min-width: 200px; direction: ltr; }
+
 @media (max-width: 700px) {
     header.c-header a.back-link { position: static; display: block; margin-bottom: 8px; }
     .tm-logout { position: static; margin-top: 10px; }
     .tm-filters select, .tm-filters input[type=search] { min-width: 0; flex: 1 1 45%; }
+    .tm-next-btn { width: 100%; }
 }

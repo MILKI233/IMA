@@ -12,7 +12,7 @@ import { integrationsRouter, scheduleAutoBackup, scheduleDailyReport, sendUrgent
 import { createYemotRouter } from './server/yemot.js';
 import { createCampaignYemotRouter } from './server/campaign-yemot.js';
 import { campaignApiRouter } from './server/campaign-api.js';
-import { telemarketingRouter } from './server/telemarketing.js';
+import { telemarketingRouter, scheduleTmReminders } from './server/telemarketing.js';
 import { sinitApiRouter, syncSinitBusinesses, syncAnswersDoc } from './server/sinit-api.js';
 import { scheduleCampaignSheetsSync, getCampaignSheetsCache, syncCampaignSheets, pushSheetUpdate, checkSyncPassword, POINTS_SHEET_ID, HUBS_SHEET_ID, MANUAL_POINTS_TAB, MANUAL_POINTS_COLS } from './server/sheets-sync.js';
 
@@ -1247,6 +1247,7 @@ ensureInstances();
 scheduleAutoBackup();
 scheduleDailyReport();
 scheduleCampaignSheetsSync();
+scheduleTmReminders();
 
 // רשימת העסקים של לשונית "מכירה סינית" נמשכת מהטפסים והגליונות — דקה אחרי העלייה (כדי שהקאש
 // של הגליונות יהיה מלא) ואחר כך כל 5 דקות. כפתור "סנכרון עכשיו" בלשונית מריץ את אותו תהליך מיידית.
