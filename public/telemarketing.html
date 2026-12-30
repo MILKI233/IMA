@@ -31,6 +31,7 @@
 
 <nav class="c-nav" id="tmNav">
     <button data-tab="leads" class="active">הלידים</button>
+    <button data-tab="dist" class="mgr-only">חלוקת לידים</button>
     <button data-tab="import" class="mgr-only">ייבוא אקסל</button>
     <button data-tab="summary" class="mgr-only">סיכום ותזכורות</button>
     <button data-tab="script" class="mgr-only">תסריט שיחה</button>
@@ -144,6 +145,36 @@
         <button class="btn secondary" id="scAdd">➕ התנגדות נוספת</button>
     </div>
     <div class="row"><button class="btn" id="scSave">שמירת התסריט</button><span id="scSaved" class="hint"></span></div>
+</section>
+
+<!-- ===== חלוקת לידים ===== -->
+<section class="c-section" id="tab-dist">
+    <div class="card">
+        <h2>המאגר</h2>
+        <p class="hint">לידים פתוחים שעוד לא שויכו לאף טלפנית. כל ליד שייך תמיד לטלפנית אחת בלבד, ורק היא רואה אותו.</p>
+        <div class="tm-pool" id="dPool"></div>
+        <label class="tm-check"><input type="checkbox" id="dFresh" checked> לחלק רק לידים שעוד לא דיברו איתם</label>
+    </div>
+    <div class="card">
+        <h2>מי עובדת על מה</h2>
+        <p class="hint">בעמודה "כמה להוסיף" כותבים כמה לידים חדשים לתת לכל אחת, ובוחרים מאיזו קבוצה. אחר כך לוחצים "חלוקה".</p>
+        <div class="tm-table-wrap">
+            <table class="tm-table tm-dist">
+                <thead><tr><th>טלפנית</th><th>אצלה עכשיו</th>
+                    <th>כמה להוסיף</th><th>מאיזו קבוצה</th><th></th></tr></thead>
+                <tbody id="dRows"></tbody>
+            </table>
+        </div>
+        <div class="empty hidden" id="dEmpty">אין עדיין טלפניות. מוסיפים משתמשת עם התפקיד "טלפנית" במערכת המשימות.</div>
+        <div class="tm-dist-actions">
+            <button class="btn secondary" id="dEqual">חלוקה שווה של כל המאגר</button>
+            <button class="btn secondary" id="dClear">ניקוי</button>
+            <span class="tm-spacer"></span>
+            <span class="hint" id="dSum"></span>
+            <button class="btn" id="dGo">חלוקה ✔</button>
+        </div>
+        <div class="tm-result hidden" id="dResult"></div>
+    </div>
 </section>
 
 <!-- ===== יומן שינויים ===== -->

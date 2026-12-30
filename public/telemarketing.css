@@ -96,6 +96,21 @@ table.tm-table input[type=checkbox] { width: auto; margin: 0; }
 .tm-money { color: #2e8b57; font-weight: 700; }
 table.tm-table td input.em { min-width: 200px; direction: ltr; }
 
+/* חלוקת לידים */
+.tm-pool { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
+.tm-pool .pc { background: #f2f5f9; border-radius: 12px; padding: 8px 14px; font-size: .9rem; }
+.tm-pool .pc b { font-size: 1.15rem; margin-inline-start: 6px; }
+.tm-pool .pc.all { background: var(--c-dark); color: #fff; }
+table.tm-dist tbody tr { cursor: default; }
+table.tm-dist input.cnt { width: 80px; }
+table.tm-dist td.grp { white-space: normal; font-size: .82rem; color: #6b7a90; min-width: 180px; line-height: 1.6; }
+table.tm-dist td.grp b.big { color: var(--c-dark); font-size: 1rem; }
+table.tm-dist tr.moving td { background: #eef4fb; }
+.tm-dist-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+.tm-move { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 4px 0; white-space: normal; }
+.tm-move input { width: 70px; }
+.tm-link { background: none; border: none; color: var(--c-raspberry); cursor: pointer; font: inherit; font-size: .85rem; padding: 2px 6px; }
+
 /* יומן שינויים */
 table.tm-hist tbody tr { cursor: default; }
 table.tm-hist td.det { white-space: normal; min-width: 260px; line-height: 1.5; }

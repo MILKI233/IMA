@@ -602,6 +602,85 @@ export function telemarketingRouter({ mustLogin, events }) {
     res.json(db.prepare('SELECT * FROM tm_imports ORDER BY id DESC LIMIT 50').all());
   });
 
+  // ---- חלוקת לידים: מצב כל טלפנית + המאגר הפנוי ----
+  // "מאגר" = לידים פתוחים שלא משויכים לאף אחת. כך ליד אף פעם לא אצל שתיים.
+  const POOL_WHERE = `l.assigned_user_id IS NULL AND COALESCE(s.is_closed,0) = 0`;
+  const groupCond = (g, args) => {
+    if (g === 'none') return ' AND l.group_id IS NULL';
+    if (g) { args.push(Number(g)); return ' AND l.group_id = ?'; }
+    return '';
+  };
+  router.get('/distribution', mustLogin, mustTmManage, (req, res) => {
+    const people = telephonists().map((u) => ({
+      ...u,
+      ...db.prepare(`SELECT COUNT(*) total,
+          COALESCE(SUM(CASE WHEN COALESCE(s.is_closed,0) = 0 THEN 1 ELSE 0 END),0) open,
+          COALESCE(SUM(CASE WHEN COALESCE(s.is_closed,0) = 0 AND l.call_count = 0 THEN 1 ELSE 0 END),0) untouched,
+          COALESCE(SUM(CASE WHEN COALESCE(s.is_closed,0) = 0 AND l.next_call_at IS NOT NULL
+                    AND l.next_call_at <= datetime('now','localtime','+1 day','start of day') THEN 1 ELSE 0 END),0) due,
+          COALESCE(SUM(CASE WHEN s.is_closed = 1 THEN 1 ELSE 0 END),0) closed
+        FROM tm_leads l LEFT JOIN tm_statuses s ON s.id = l.status_id WHERE l.assigned_user_id = ?`).get(u.id),
+      groups: db.prepare(`SELECT g.name, COUNT(*) c FROM tm_leads l LEFT JOIN tm_groups g ON g.id = l.group_id
+        LEFT JOIN tm_statuses s ON s.id = l.status_id
+        WHERE l.assigned_user_id = ? AND COALESCE(s.is_closed,0) = 0 GROUP BY l.group_id ORDER BY c DESC`).all(u.id),
+    }));
+    const pool = db.prepare(`SELECT l.group_id id, g.name, COUNT(*) c FROM tm_leads l
+      LEFT JOIN tm_groups g ON g.id = l.group_id LEFT JOIN tm_statuses s ON s.id = l.status_id
+      WHERE ${POOL_WHERE}${req.query.fresh === '1' ? ' AND l.call_count = 0' : ''} GROUP BY l.group_id ORDER BY c DESC`).all();
+    res.json({ people, pool, poolTotal: pool.reduce((a, p) => a + p.c, 0) });
+  });
+
+  // חלוקה לפי כמות: לכל טלפנית כמה לידים ומאיזו קבוצה. נלקחים מהמאגר לפי סדר הייבוא.
+  router.post('/distribute', mustLogin, mustTmManage, (req, res) => {
+    const alloc = (req.body?.allocations || [])
+      .map((a) => ({ user_id: Number(a.user_id), count: Math.max(0, Math.floor(Number(a.count) || 0)), group: a.group ?? '' }))
+      .filter((a) => a.user_id && a.count > 0);
+    if (!alloc.length) return res.status(400).json({ error: 'לא נבחרה כמות לאף טלפנית' });
+    const valid = new Set(telephonists().map((u) => u.id));
+    if (alloc.some((a) => !valid.has(a.user_id))) return res.status(400).json({ error: 'טלפנית לא מוכרת' });
+    const fresh = req.body?.only_untouched !== false;
+    const result = [];
+    db.transaction(() => {
+      for (const a of alloc) {
+        const args = [];
+        const sql = `SELECT l.* FROM tm_leads l LEFT JOIN tm_statuses s ON s.id = l.status_id
+          WHERE ${POOL_WHERE}${fresh ? ' AND l.call_count = 0' : ''}${groupCond(a.group, args)} ORDER BY l.id LIMIT ?`;
+        const leads = db.prepare(sql).all(...args, a.count);
+        const upd = db.prepare(`UPDATE tm_leads SET assigned_user_id = ?, updated_at = datetime('now','localtime') WHERE id = ?`);
+        const who = showVal('assigned_user_id', a.user_id);
+        for (const l of leads) { upd.run(a.user_id, l.id); logLead(req.user, l, 'חלוקת לידים', `טלפנית אחראית: — ← ${who}`); }
+        result.push({ user_id: a.user_id, name: who, asked: a.count, got: leads.length });
+      }
+    })();
+    audit(req.user.name, 'tm.distribute', 'tm_leads', null, null, { result });
+    emit();
+    res.json({ result });
+  });
+
+  // העברה: לידים פתוחים של טלפנית אחת — חזרה למאגר או לטלפנית אחרת
+  router.post('/transfer', mustLogin, mustTmManage, (req, res) => {
+    const from = Number(req.body?.from_user_id);
+    const to = req.body?.to_user_id ? Number(req.body.to_user_id) : null;
+    const scope = req.body?.scope === 'open' ? 'open' : 'untouched';
+    const count = req.body?.count ? Math.max(0, Math.floor(Number(req.body.count))) : null;
+    if (!from) return res.status(400).json({ error: 'לא נבחרה טלפנית' });
+    if (to === from) return res.status(400).json({ error: 'אי אפשר להעביר לאותה טלפנית' });
+    if (to && !telephonists().some((u) => u.id === to)) return res.status(400).json({ error: 'טלפנית לא מוכרת' });
+    const args = [from];
+    const leads = db.prepare(`SELECT l.* FROM tm_leads l LEFT JOIN tm_statuses s ON s.id = l.status_id
+      WHERE l.assigned_user_id = ? AND COALESCE(s.is_closed,0) = 0${scope === 'untouched' ? ' AND l.call_count = 0' : ''}
+      ${groupCond(req.body?.group ?? '', args)} ORDER BY l.id DESC ${count ? 'LIMIT ' + count : ''}`).all(...args);
+    const fromName = showVal('assigned_user_id', from);
+    const toName = to ? showVal('assigned_user_id', to) : 'המאגר (לא משויך)';
+    db.transaction(() => {
+      const upd = db.prepare(`UPDATE tm_leads SET assigned_user_id = ?, updated_at = datetime('now','localtime') WHERE id = ?`);
+      for (const l of leads) { upd.run(to, l.id); logLead(req.user, l, 'העברת לידים', `טלפנית אחראית: ${fromName} ← ${to ? toName : '—'}`); }
+    })();
+    audit(req.user.name, 'tm.transfer', 'tm_leads', null, null, { from, to, scope, moved: leads.length });
+    emit();
+    res.json({ moved: leads.length, from: fromName, to: toName });
+  });
+
   // סיכום לפי טלפנית — כמה לידים, כמה שיחות, כמה נסגרו
   router.get('/summary', mustLogin, mustTmManage, (req, res) => {
     const tIds = new Set(telephonists().map((u) => u.id));

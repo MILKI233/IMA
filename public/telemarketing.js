@@ -473,6 +473,85 @@ async function addListItem(path, body) {
 }
 
 /* ---------- חיבור הכפתורים ---------- */
+/* ---------- חלוקת לידים ---------- */
+let DIST = null;
+const groupOptions = (sel = '') => `<option value="">כל קבוצה</option>` + META.groups.filter((g) => g.active)
+    .map((g) => `<option value="${g.id}" ${String(g.id) === String(sel) ? 'selected' : ''}>${esc(g.name)}</option>`).join('') +
+    `<option value="none" ${sel === 'none' ? 'selected' : ''}>בלי קבוצה</option>`;
+async function loadDist() {
+    DIST = await api('/api/tm/distribution?fresh=' + ($('#dFresh').checked ? 1 : 0));
+    $('#dPool').innerHTML = `<div class="pc all">פנויים במאגר<b>${DIST.poolTotal}</b></div>` +
+        DIST.pool.map((p) => `<div class="pc">${esc(p.name || 'בלי קבוצה')}<b>${p.c}</b></div>`).join('');
+    $('#dEmpty').classList.toggle('hidden', DIST.people.length > 0);
+    $('#dRows').innerHTML = DIST.people.map((u) => `<tr data-id="${u.id}">
+        <td class="nm">${esc(u.name)}</td>
+        <td class="grp"><b class="big">${u.open || 0}</b> פתוחים · ${u.untouched || 0} עוד לא דיברה · ${u.due ? '⏰ ' : ''}${u.due || 0} לחזור היום · ${u.closed || 0} סגורים
+            ${u.groups.length ? `<div>${u.groups.map((g) => `${esc(g.name || 'בלי קבוצה')}: ${g.c}`).join(' · ')}</div>` : ''}</td>
+        <td><input type="number" class="cnt" min="0" step="1" inputmode="numeric" placeholder="0"></td>
+        <td><select class="grp-sel">${groupOptions()}</select></td>
+        <td><button class="tm-link" data-act="see">הלידים שלה</button><button class="tm-link" data-act="move">העברה…</button></td>
+    </tr>`).join('');
+    $('#dRows').querySelectorAll('input.cnt').forEach((i) => i.addEventListener('input', distSum));
+    $('#dRows').querySelectorAll('button[data-act=see]').forEach((b) => b.onclick = () => {
+        $('#fAssigned').value = b.closest('tr').dataset.id;
+        $('#fOpen').checked = false; STATUS_FILTER = '';
+        document.querySelector('#tmNav [data-tab=leads]').click();
+    });
+    $('#dRows').querySelectorAll('button[data-act=move]').forEach((b) => b.onclick = () => openMove(b.closest('tr')));
+    distSum();
+}
+function distSum() {
+    const t = [...document.querySelectorAll('#dRows input.cnt')].reduce((a, i) => a + (Number(i.value) || 0), 0);
+    $('#dSum').textContent = t ? `סה"כ לחלוקה: ${t} מתוך ${DIST.poolTotal} פנויים` : '';
+    $('#dSum').style.color = t > DIST.poolTotal ? '#c1362f' : '';
+}
+function openMove(tr) {
+    document.querySelectorAll('#dRows tr.move-row').forEach((r) => r.remove());
+    document.querySelectorAll('#dRows tr.moving').forEach((r) => r.classList.remove('moving'));
+    const u = DIST.people.find((p) => p.id === Number(tr.dataset.id));
+    tr.classList.add('moving');
+    const row = document.createElement('tr');
+    row.className = 'move-row moving';
+    row.innerHTML = `<td colspan="5"><div class="tm-move">להעביר מ<b>${esc(u.name)}</b>
+        <input type="number" class="mv-cnt" min="1" placeholder="הכל">
+        <select class="mv-scope"><option value="untouched">לידים שעוד לא דיברה איתם (${u.untouched || 0})</option><option value="open">כל הלידים הפתוחים שלה (${u.open || 0})</option></select>
+        <select class="mv-grp">${groupOptions()}</select>
+        אל <select class="mv-to"><option value="">חזרה למאגר</option>${DIST.people.filter((p) => p.id !== u.id).map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
+        <button class="btn">העברה</button><button class="tm-link mv-cancel">ביטול</button></div></td>`;
+    tr.after(row);
+    row.querySelector('.mv-cancel').onclick = () => { row.remove(); tr.classList.remove('moving'); };
+    row.querySelector('.btn').onclick = async () => {
+        const body = { from_user_id: u.id, to_user_id: row.querySelector('.mv-to').value || null, scope: row.querySelector('.mv-scope').value,
+            count: row.querySelector('.mv-cnt').value || null, group: row.querySelector('.mv-grp').value };
+        const toTxt = row.querySelector('.mv-to').selectedOptions[0].textContent;
+        if (!confirm(`להעביר ${body.count || 'את כל ה'}לידים מ${u.name} אל ${toTxt}?`)) return;
+        try {
+            const r = await api('/api/tm/transfer', { method: 'POST', body });
+            showDistResult(`הועברו ${r.moved} לידים מ${r.from} אל ${r.to}.`);
+            loadDist();
+        } catch (e) { alert(e.message); }
+    };
+}
+function showDistResult(html) { $('#dResult').innerHTML = html; $('#dResult').classList.remove('hidden'); }
+async function doDistribute() {
+    const allocations = [...document.querySelectorAll('#dRows tr[data-id]')].map((tr) => ({
+        user_id: Number(tr.dataset.id), count: Number(tr.querySelector('input.cnt').value) || 0, group: tr.querySelector('.grp-sel').value,
+    })).filter((a) => a.count > 0);
+    if (!allocations.length) return alert('יש לכתוב כמה לידים לתת לפחות לטלפנית אחת');
+    try {
+        const { result } = await api('/api/tm/distribute', { method: 'POST', body: { allocations, only_untouched: $('#dFresh').checked } });
+        showDistResult(result.map((r) => `<div><b>${esc(r.name)}</b>: קיבלה ${r.got} לידים${r.got < r.asked ? ` (ביקשת ${r.asked}, לא היו יותר פנויים בקבוצה שנבחרה)` : ''}</div>`).join(''));
+        loadDist();
+    } catch (e) { alert(e.message); }
+}
+function distEqual() {
+    const rows = [...document.querySelectorAll('#dRows tr[data-id]')];
+    if (!rows.length || !DIST.poolTotal) return;
+    const each = Math.floor(DIST.poolTotal / rows.length), extra = DIST.poolTotal % rows.length;
+    rows.forEach((tr, i) => { tr.querySelector('input.cnt').value = each + (i < extra ? 1 : 0) || ''; tr.querySelector('.grp-sel').value = ''; });
+    distSum();
+}
+
 /* ---------- יומן שינויים ---------- */
 function histQuery() {
     const p = new URLSearchParams();
@@ -573,6 +652,7 @@ function wire() {
         if (b.dataset.tab === 'summary') loadSummary();
         if (b.dataset.tab === 'settings') renderSettings();
         if (b.dataset.tab === 'history') loadHistory();
+        if (b.dataset.tab === 'dist') loadDist();
         if (b.dataset.tab === 'script') renderScriptEditor();
         if (b.dataset.tab === 'leads') loadLeads();
     });
@@ -605,6 +685,10 @@ function wire() {
     };
     $('#exportBtn').onclick = () => downloadXlsx('/api/tm/export.xlsx?' + query(), 'לידים טלפנות.xlsx');
     $('#pdfBtn').onclick = leadsPdf;
+    $('#dGo').onclick = doDistribute;
+    $('#dEqual').onclick = distEqual;
+    $('#dClear').onclick = () => { document.querySelectorAll('#dRows input.cnt').forEach((i) => (i.value = '')); distSum(); };
+    $('#dFresh').onchange = () => { $('#dResult').classList.add('hidden'); loadDist(); };
     $('#hXlsx').onclick = () => downloadXlsx('/api/tm/history.xlsx?' + histQuery(), 'יומן שינויים.xlsx');
     $('#hPdf').onclick = historyPdf;
     let ht;
