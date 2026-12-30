@@ -188,7 +188,6 @@ async function openLead(id, opts = {}) {
     $('#lmNextBar').classList.toggle('hidden', !NEXT_MODE);
     if (NEXT_MODE) $('#lmNextLeft').textContent = opts.left > 1 ? `מצב "הליד הבא" · עוד ${opts.left - 1} מחכים אחרי הליד הזה` : 'מצב "הליד הבא" · זה הליד האחרון שמחכה כרגע';
     $('#cfSave').textContent = NEXT_MODE ? 'שמירה ומעבר לליד הבא ▶' : 'שמירת השיחה';
-    renderScriptBox(lead);
 
     const groups = META.groups.filter((g) => g.active || g.id === lead.group_id);
     const selGroup = `<select data-f="group_id"><option value="">— בלי קבוצה —</option>${groups.map((g) =>
@@ -199,8 +198,7 @@ async function openLead(id, opts = {}) {
         : `<label class="biz-field"><span>טלפנית אחראית</span><input value="${esc(lead.assigned_name || '')}" disabled></label>`;
     $('#lmFields').innerHTML = FIELD_DEFS.map(([k, label]) =>
         `<label class="biz-field"><span>${label}</span><input data-f="${k}" value="${esc(lead[k] || '')}"></label>`).join('') +
-        `<label class="biz-field"><span>קבוצה</span>${selGroup}</label>` + selUser +
-        `<label class="biz-field wide"><span>הערות קבועות על הליד</span><input data-f="notes" value="${esc(lead.notes || '')}"></label>`;
+        `<label class="biz-field"><span>קבוצה</span>${selGroup}</label>` + selUser;
     $('#lmFields').querySelectorAll('[data-f]').forEach((inp) => {
         inp.addEventListener('change', async () => {
             try {
