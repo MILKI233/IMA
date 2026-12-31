@@ -847,6 +847,9 @@ function wire() {
     $('#mlCancel').onclick = () => $('#lmMail').classList.add('hidden');
     $('#actEdit').onclick = () => { $('#lmEdit').classList.toggle('hidden'); $('#actEdit').classList.toggle('on', !$('#lmEdit').classList.contains('hidden')); };
     $('#mSend').onclick = sendMsg;
+    $('#goalsFab').onclick = toggleGoals;
+    $('#goalsClose').onclick = toggleGoals;
+    $('#gSave').onclick = saveGoals;
     $('#sumXlsx').onclick = () => downloadXlsx('/api/tm/summary.xlsx', 'סיכום לפי טלפנית.xlsx');
     $('#dsSave').onclick = saveDonate;
     $('#inboxBtn').onclick = openTasks;
@@ -892,6 +895,8 @@ async function pulse() {
     try {
         const r = await api('/api/tm/pulse');
         renderBoard(r.board);
+        LAST_BOARD = r.board;
+        if (!$('#goalsPanel').classList.contains('hidden')) renderGoalsPanel();
         (r.due || []).forEach(dueAlert);
         TASKS = r.tasks;
         $('#inboxCount').textContent = r.tasks.length;
@@ -927,6 +932,7 @@ function renderBoard(b) {
     const goalHit = (g.daily_amount && b.meToday.amount >= g.daily_amount) || (g.daily_count && b.meToday.count >= g.daily_count);
     $('#tbCheer').textContent = goalHit ? '🏆 הגעת ליעד!' : (b.meToday.count ? '💪 כל הכבוד!' : '');
     $('#tmBoard').classList.remove('hidden');
+    $('#goalsFab').classList.remove('hidden');
     document.body.classList.add('has-board');
 }
 
@@ -1009,6 +1015,35 @@ function startBlink() {
 }
 function stopBlink() { if (!TITLE_BLINK) return; clearInterval(TITLE_BLINK); TITLE_BLINK = null; document.title = ORIG_TITLE; }
 
+/* ---------- יעדים: כפתור צף ולוח צד ---------- */
+let LAST_BOARD = null;
+function renderGoalsPanel() {
+    const b = LAST_BOARD;
+    if (!b) return;
+    const g = b.goals;
+    const bar = (label, val, goal, fmtV) => `<div class="gp-row"><div class="gp-l"><span>${label}</span><b>${fmtV(val)}${goal ? ` <small>מתוך ${fmtV(goal)}</small>` : ''}</b></div>
+        ${goal ? `<div class="tb-bar gp-bar"><i style="width:${Math.min(100, Math.round(val / goal * 100))}%"></i></div><div class="gp-p">${Math.round(val / goal * 100)}%${val < goal ? ` · עוד ${fmtV(goal - val)}` : ' 🏆'}</div>` : ''}</div>`;
+    const m = (v) => money(v) || '₪0';
+    const c = (v) => String(v);
+    $('#gpView').innerHTML = `<div class="gp-sec">כולנו יחד</div>${bar('סכום', b.team.amount, g.team_amount, m)}${bar('תרומות', b.team.count, g.team_count, c)}
+        <div class="gp-sec">${META.canManage ? 'אני' : 'את'} היום</div>${bar('סכום', b.meToday.amount, g.daily_amount, m)}${bar('תרומות', b.meToday.count, g.daily_count, c)}
+        <div class="gp-note">${b.callsToday} שיחות היום</div>`;
+    $('#gTeamAmount').value = g.team_amount || ''; $('#gTeamCount').value = g.team_count || '';
+    $('#gDailyAmount').value = g.daily_amount || ''; $('#gDailyCount').value = g.daily_count || '';
+}
+function toggleGoals() {
+    const p = $('#goalsPanel');
+    p.classList.toggle('hidden');
+    if (!p.classList.contains('hidden')) { $('#gSaved').textContent = ''; renderGoalsPanel(); }
+}
+async function saveGoals() {
+    try {
+        await api('/api/tm/goals', { method: 'PUT', body: { team_amount: $('#gTeamAmount').value, team_count: $('#gTeamCount').value, daily_amount: $('#gDailyAmount').value, daily_count: $('#gDailyCount').value } });
+        $('#gSaved').textContent = '✔ נשמר';
+        pulse();
+    } catch (e) { alert(e.message); }
+}
+
 /* ---------- ניהול: הודעות ומשימות ---------- */
 async function loadMsgs() {
     const r = await api('/api/tm/messages');
@@ -1051,18 +1086,15 @@ async function sendMsg() {
 
 /* ---------- ניהול: תרומה ויעדים ---------- */
 async function loadDonate() {
-    const [d, p] = await Promise.all([api('/api/tm/donate-settings'), api('/api/tm/pulse')]);
+    const d = await api('/api/tm/donate-settings');
     $('#dsUrl').value = d.url; $('#dsSubject').value = d.subject; $('#dsBody').value = d.body; $('#dsBtn').value = d.btn;
-    $('#dsMail').textContent = d.mailReady ? '' : 'שימי לב: המייל של המערכת לא מחובר, ולכן שליחת קישור במייל לא תעבוד עד שמחברים אותו.';
-    const g = p.board.goals;
-    $('#gTeamAmount').value = g.team_amount || ''; $('#gTeamCount').value = g.team_count || '';
-    $('#gDailyAmount').value = g.daily_amount || ''; $('#gDailyCount').value = g.daily_count || '';
+    $('#dsMail').textContent = !d.mailReady ? 'שימי לב: המייל של המערכת לא מחובר, ולכן שליחת מייל לא תעבוד עד שמחברים אותו.' : (d.mailError || '');
+    $('#dsFrom').textContent = d.mailReady && !d.mailError ? `המיילים נשלחים מהכתובת: ${d.from}` : '';
     $('#dsSaved').textContent = '';
 }
 async function saveDonate() {
     try {
         const d = await api('/api/tm/donate-settings', { method: 'PUT', body: { url: $('#dsUrl').value, subject: $('#dsSubject').value, body: $('#dsBody').value, btn: $('#dsBtn').value } });
-        await api('/api/tm/goals', { method: 'PUT', body: { team_amount: $('#gTeamAmount').value, team_count: $('#gTeamCount').value, daily_amount: $('#gDailyAmount').value, daily_count: $('#gDailyCount').value } });
         META.donateUrl = d.url;
         $('#dsSaved').textContent = '✔ נשמר';
         pulse();

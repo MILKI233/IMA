@@ -167,19 +167,10 @@
         <h2>המייל שהתורם מקבל</h2>
         <p class="hint">{שם} יוחלף בשם התורם. בכרטיס רואים אם פתח ואם לחץ.</p>
         <div id="dsMail" class="err-line"></div>
+        <div id="dsFrom" class="hint"></div>
         <label class="tm-lbl">נושא</label><input id="dsSubject" class="tm-wide-input">
         <label class="tm-lbl">תוכן</label><textarea id="dsBody" rows="5" class="tm-textarea"></textarea>
         <label class="tm-lbl">הכיתוב על הכפתור</label><input id="dsBtn" class="tm-wide-input">
-    </div>
-    <div class="card">
-        <h2>יעדים ללוח ההתקדמות</h2>
-        <p class="hint">מופיע בפס התחתון אצל כל טלפנית. 0 = בלי יעד.</p>
-        <div class="tm-goals">
-            <label>יעד הקמפיין (₪) <input type="number" id="gTeamAmount" min="0" step="100"></label>
-            <label>יעד הקמפיין (מספר תרומות) <input type="number" id="gTeamCount" min="0"></label>
-            <label>יעד יומי לכל טלפנית (₪) <input type="number" id="gDailyAmount" min="0" step="50"></label>
-            <label>יעד יומי לכל טלפנית (תרומות) <input type="number" id="gDailyCount" min="0"></label>
-        </div>
     </div>
     <div class="row"><button class="btn" id="dsSave">שמירה</button><span id="dsSaved" class="hint"></span></div>
 </section>
@@ -332,6 +323,21 @@
     <div class="tb-part"><span class="tb-lbl">כולנו יחד</span><div class="tb-bar"><i id="tbTeamFill"></i></div><span class="tb-txt" id="tbTeamTxt"></span></div>
     <div class="tb-part"><span class="tb-lbl">את היום</span><div class="tb-bar me"><i id="tbMeFill"></i></div><span class="tb-txt" id="tbMeTxt"></span></div>
     <span class="tb-cheer" id="tbCheer"></span>
+</div>
+
+<!-- יעדים: כפתור צף בצד -->
+<button class="tm-goals-fab hidden" id="goalsFab">🎯<span>יעדים</span></button>
+<div class="tm-goals-panel hidden" id="goalsPanel">
+    <div class="gp-head"><h3>🎯 יעדים</h3><button class="modal-close" id="goalsClose">✕</button></div>
+    <div id="gpView"></div>
+    <div class="gp-edit mgr-only">
+        <div class="tm-lbl">קביעת יעדים (0 = בלי יעד)</div>
+        <label>יעד הקמפיין (₪) <input type="number" id="gTeamAmount" min="0" step="100"></label>
+        <label>יעד הקמפיין (תרומות) <input type="number" id="gTeamCount" min="0"></label>
+        <label>יעד יומי לטלפנית (₪) <input type="number" id="gDailyAmount" min="0" step="50"></label>
+        <label>יעד יומי לטלפנית (תרומות) <input type="number" id="gDailyCount" min="0"></label>
+        <div class="row"><button class="btn" id="gSave">שמירה</button><span class="hint" id="gSaved"></span></div>
+    </div>
 </div>
 
 <!-- הודעה קופצת מהמנהלת -->

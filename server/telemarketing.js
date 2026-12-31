@@ -5,7 +5,7 @@ import express from 'express';
 import { randomBytes } from 'node:crypto';
 import { read, utils, write } from 'xlsx';
 import { db, audit, hasFeature, getSetting, setSetting } from './db.js';
-import { sendMailTo, mailReady } from './integrations.js';
+import { sendMailTo, mailReady, mailProvider, mailFrom } from './integrations.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS tm_groups (
@@ -315,6 +315,13 @@ CREATE TABLE IF NOT EXISTS tm_msg_reads (
   PRIMARY KEY (message_id, user_id)
 );`);
 
+// Resend בלי כתובת שולח על הדומיין המאומת = שולח מכתובת הבדיקה, שמגיעה רק לבעלת החשבון
+function mailSetupError() {
+  if (mailProvider() === 'resend' && !(getSetting('resend_from') || '').trim())
+    return 'המייל מחובר דרך Resend, אבל לא מולאה "כתובת השולח". בלי זה Resend שולח מכתובת בדיקה שמגיעה רק אלייך. '
+      + 'ממלאים בלשונית "חיבורים" כתובת על הדומיין המאומת, למשל info@הדומיין-שלכם.';
+  return null;
+}
 const nowSql = () => db.prepare(`SELECT datetime('now','localtime') t`).get().t;
 function donateSettings() {
   return {
@@ -1030,7 +1037,7 @@ export function telemarketingRouter({ mustLogin, events }) {
   // ================= תרומה באשראי, קישור במייל, הודעות מהמנהלת, לוח התקדמות =================
 
   // הגדרות התרומה: קישור חיצוני של חברת הסליקה + נוסח המייל לתורם
-  router.get('/donate-settings', mustLogin, mustTmManage, (req, res) => res.json({ ...donateSettings(), mailReady: mailReady() }));
+  router.get('/donate-settings', mustLogin, mustTmManage, (req, res) => res.json({ ...donateSettings(), mailReady: mailReady(), provider: mailProvider(), from: mailReady() ? mailFrom() : '', mailError: mailSetupError() }));
   router.put('/donate-settings', mustLogin, mustTmManage, (req, res) => {
     const b = req.body || {};
     const url = String(b.url ?? '').trim().slice(0, 2000);
@@ -1062,6 +1069,8 @@ export function telemarketingRouter({ mustLogin, events }) {
     if (req.body?.body !== undefined) ds.body = String(req.body.body).slice(0, 6000);
     if (withLink && !ds.url) return res.status(400).json({ error: 'עוד לא הוגדר קישור תרומה (⚙ עוד ← תרומה ויעדים). אפשר לבטל את "לצרף כפתור לתרומה".' });
     if (!mailReady()) return res.status(400).json({ error: 'המייל של המערכת לא מחובר' });
+    const mErr = mailSetupError();
+    if (mErr) return res.status(400).json({ error: mErr });
     const email = clean(req.body?.email ?? lead.email, 200);
     if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'צריך כתובת מייל תקינה של התורם' });
     if (email !== lead.email) {
