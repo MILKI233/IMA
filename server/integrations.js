@@ -62,7 +62,10 @@ async function sendViaResend({ to, subject, html }) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const detail = data?.message || data?.error?.message || `שגיאה ${res.status}`;
+    let detail = data?.message || data?.error?.message || `שגיאה ${res.status}`;
+    // השולח הזמני של Resend מגיע רק לכתובת שאיתה נרשמו — לנסח את זה ברור במקום שגיאה באנגלית
+    if (/testing emails|verify a domain|own email address/i.test(detail))
+      detail = 'אפשר לשלוח כרגע רק לכתובת שאיתה נרשמתם ל-Resend. כדי לשלוח לתורמים צריך לאמת דומיין משלכם ב-Resend ולהגדיר כתובת שולח עליו (בלשונית חיבורים).';
     const err = new Error(`resend:${res.status}: ${detail}`);
     err.status = res.status;
     throw err;

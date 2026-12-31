@@ -163,6 +163,22 @@ if (!getSetting('tm_purchase_seeded')) {
   db.prepare(`UPDATE tm_statuses SET is_purchase = 1 WHERE name LIKE '%רכש%'`).run();
   setSetting('tm_purchase_seeded', '1');
 }
+// תיקון חד-פעמי: בייבואים קודמים שם המשפחה נשמר בצד ב"פרטים נוספים" ולא הופיע בשם — מחברים אותו לשם
+if (!getSetting('tm_lastname_merged')) {
+  const upd = db.prepare('UPDATE tm_leads SET name = ?, extra = ? WHERE id = ?');
+  db.transaction(() => {
+    for (const l of db.prepare(`SELECT id, name, extra FROM tm_leads WHERE extra LIKE '%משפחה%' OR extra LIKE '%last%'`).all()) {
+      let ex; try { ex = JSON.parse(l.extra || '{}'); } catch { continue; }
+      const key = Object.keys(ex).find((k) => /משפחה|last\s*name|surname/i.test(k));
+      if (!key || !String(ex[key]).trim()) continue;
+      const last = String(ex[key]).trim();
+      const name = (l.name || '').includes(last) ? l.name : [l.name, last].filter(Boolean).join(' ');
+      delete ex[key];
+      upd.run(name, Object.keys(ex).length ? JSON.stringify(ex) : null, l.id);
+    }
+  })();
+  setSetting('tm_lastname_merged', '1');
+}
 // "רוצה לחשוב" — מצב שביקשה, פעם אחת בלבד (אפשר לשנות שם או להסתיר בלשונית קבוצות)
 if (!getSetting('tm_think_seeded')) {
   if (!db.prepare(`SELECT 1 FROM tm_statuses WHERE name LIKE '%לחשוב%'`).get()) {
@@ -201,7 +217,8 @@ const defaultStatusId = () => db.prepare('SELECT id FROM tm_statuses WHERE activ
 
 // השדות שאפשר למפות מעמודות האקסל + מילים שמזהות אותם בכותרת
 export const TM_FIELDS = [
-  { key: 'name', label: 'שם', words: ['שם', 'name'] },
+  { key: 'name', label: 'שם (או שם פרטי)', words: ['שם', 'name'] },
+  { key: 'last_name', label: 'שם משפחה', words: ['משפחה', 'last', 'surname'] },
   { key: 'phone', label: 'טלפון', words: ['טלפון', 'נייד', 'פלאפון', 'סלולרי', 'phone', 'מספר'] },
   { key: 'phone2', label: 'טלפון נוסף', words: ['טלפון 2', 'טלפון נוסף', 'נוסף', 'בית'] },
   { key: 'email', label: 'מייל', words: ['מייל', 'אימייל', 'email', 'דוא'] },
@@ -215,7 +232,10 @@ function guessMapping(headers) {
   const map = {};
   const used = new Set();
   // קודם התאמות ספציפיות (טלפון נוסף לפני טלפון) כדי ש"טלפון 2" לא ייתפס כטלפון הראשי
-  for (const f of [...TM_FIELDS].sort((a, b) => (a.key === 'phone2' ? -1 : b.key === 'phone2' ? 1 : 0))) {
+  // ו"שם משפחה" לפני "שם", אחרת עמודת שם המשפחה נתפסת כשם והשם הפרטי הולך לאיבוד
+  const first = ['phone2', 'last_name'];
+  const rank = (f) => (first.includes(f.key) ? first.indexOf(f.key) : 9);
+  for (const f of [...TM_FIELDS].sort((a, b) => rank(a) - rank(b))) {
     const h = headers.find((x) => !used.has(x) && f.words.some((w) => x.trim().toLowerCase().includes(w.toLowerCase())));
     if (h) { map[f.key] = h; used.add(h); }
   }
@@ -687,7 +707,8 @@ export function telemarketingRouter({ mustLogin, events }) {
 
     db.transaction(() => {
       for (const row of parsed.rows) {
-        const name = clean(get(row, 'name'), 200);
+        // שם פרטי + שם משפחה מעמודות נפרדות מתחברים לשם מלא
+        const name = clean([get(row, 'name'), get(row, 'last_name')].map((v) => String(v ?? '').trim()).filter(Boolean).join(' '), 200);
         const phone = clean(get(row, 'phone'), 40);
         const pn = normPhone(phone);
         if (!name && !pn) { skipped++; continue; }
