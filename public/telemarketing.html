@@ -26,6 +26,7 @@
     <img id="brandLogo" class="brand-logo" style="display:none">
     <h1>טלפנות מכירה סינית</h1>
     <p id="helloLine"></p>
+    <button class="tm-inbox-btn" id="inboxBtn" title="משימות מהמנהלת">📋 משימות <b id="inboxCount">0</b></button>
     <button class="tm-logout" id="logoutBtn">יציאה</button>
 </header>
 
@@ -34,7 +35,8 @@
     <button data-tab="dist" class="mgr-only">חלוקת לידים</button>
     <button data-tab="import" class="mgr-only">ייבוא אקסל</button>
     <button data-tab="summary" class="mgr-only">סיכום ותזכורות</button>
-    <button data-tab="script" class="mgr-only">תסריט שיחה</button>
+    <button data-tab="msgs" class="mgr-only">הודעות ומשימות</button>
+    <button data-tab="donate" class="mgr-only">תרומה ויעדים</button>
     <button data-tab="history" class="mgr-only">יומן שינויים</button>
     <button data-tab="settings" class="mgr-only">קבוצות</button>
 </nav>
@@ -131,20 +133,53 @@
     </div>
 </section>
 
-<!-- ===== תסריט ===== -->
-<section class="c-section" id="tab-script">
+<!-- ===== הודעות ומשימות ===== -->
+<section class="c-section" id="tab-msgs">
     <div class="card">
-        <h2>פתיחת השיחה</h2>
-        <p class="hint">מה הטלפנית אומרת בהתחלה. הוא מופיע בכרטיס הליד מעל טופס השיחה. אפשר לכתוב {שם} ובכרטיס יופיע שם הליד, ו-{טלפנית} יוחלף בשם הטלפנית.</p>
-        <textarea id="scOpening" rows="7" class="tm-textarea"></textarea>
+        <h2>הודעה או משימה חדשה</h2>
+        <p class="hint">מה שכותבים כאן קופץ מיד על המסך של הטלפניות, באמצע העבודה. הודעה נעלמת כשלוחצים "קראתי". משימה נשארת ברשימת "📋 משימות" עד שהטלפנית מסמנת שביצעה.</p>
+        <div class="row">
+            <label class="tm-check"><input type="radio" name="mKind" value="message" checked> 💬 הודעה</label>
+            <label class="tm-check"><input type="radio" name="mKind" value="task"> 📋 משימה</label>
+            <label class="tm-check">למי: <select id="mTarget"></select></label>
+            <label class="tm-check"><input type="checkbox" id="mEmail"> גם במייל</label>
+        </div>
+        <textarea id="mBody" rows="3" class="tm-textarea" placeholder="למשל: בנות, עוד 3 תרומות ואנחנו ביעד היומי! 💪"></textarea>
+        <div class="row"><button class="btn" id="mSend">שליחה</button><span id="mSent" class="hint"></span></div>
     </div>
     <div class="card">
-        <h2>תשובות להתנגדויות</h2>
-        <p class="hint">מה עונים כשאומרים "אין לי זמן", "כבר קניתי" וכו'. בכרטיס הליד הטלפנית לוחצת על ההתנגדות ורואה את התשובה.</p>
-        <div id="scObjections" class="tm-list"></div>
-        <button class="btn secondary" id="scAdd">➕ התנגדות נוספת</button>
+        <h2>מה נשלח ומי ראתה</h2>
+        <div id="mList" class="tm-msg-list"></div>
     </div>
-    <div class="row"><button class="btn" id="scSave">שמירת התסריט</button><span id="scSaved" class="hint"></span></div>
+</section>
+
+<!-- ===== תרומה ויעדים ===== -->
+<section class="c-section" id="tab-donate">
+    <div class="card">
+        <h2>קישור התרומה באשראי</h2>
+        <p class="hint">מדביקים כאן את קישור דף התשלום של חברת הסליקה. בכרטיס הליד הכפתור "💳 תרומה באשראי" פותח אותו בחלונית, ואת פרטי הכרטיס מקלידים רק שם, בדף המאובטח של חברת הסליקה. אצלנו לא נשמר שום פרט אשראי.<br>
+        אם דף התשלום יודע לקבל פרטים מהקישור, אפשר לכתוב בתוכו {שם}, {טלפון}, {מייל} או {מזהה}, והם יתמלאו לבד לפי הליד.</p>
+        <input id="dsUrl" class="tm-wide-input" dir="ltr" placeholder="https://...">
+    </div>
+    <div class="card">
+        <h2>המייל שהתורם מקבל</h2>
+        <p class="hint">כשהטלפנית לוחצת "✉ שליחת קישור במייל", זה הנוסח שנשלח. {שם} מוחלף בשם התורם ו-{טלפנית} בשם הטלפנית. בכרטיס הליד רואים אם התורם פתח את המייל ואם לחץ על הקישור, והטלפנית מקבלת הודעה קופצת ברגע שזה קורה.</p>
+        <div id="dsMail" class="err-line"></div>
+        <label class="tm-lbl">נושא</label><input id="dsSubject" class="tm-wide-input">
+        <label class="tm-lbl">תוכן</label><textarea id="dsBody" rows="5" class="tm-textarea"></textarea>
+        <label class="tm-lbl">הכיתוב על הכפתור</label><input id="dsBtn" class="tm-wide-input">
+    </div>
+    <div class="card">
+        <h2>יעדים ללוח ההתקדמות</h2>
+        <p class="hint">הלוח הקטן בתחתית המסך מראה לכל טלפנית כמה גייסו כולן יחד מול היעד, וכמה היא עצמה גייסה היום מול היעד היומי. 0 = בלי יעד.</p>
+        <div class="tm-goals">
+            <label>יעד הקמפיין (₪) <input type="number" id="gTeamAmount" min="0" step="100"></label>
+            <label>יעד הקמפיין (מספר תרומות) <input type="number" id="gTeamCount" min="0"></label>
+            <label>יעד יומי לכל טלפנית (₪) <input type="number" id="gDailyAmount" min="0" step="50"></label>
+            <label>יעד יומי לכל טלפנית (תרומות) <input type="number" id="gDailyCount" min="0"></label>
+        </div>
+    </div>
+    <div class="row"><button class="btn" id="dsSave">שמירה</button><span id="dsSaved" class="hint"></span></div>
 </section>
 
 <!-- ===== חלוקת לידים ===== -->
@@ -235,8 +270,11 @@
             <span id="lmNextLeft"></span>
             <button class="btn secondary" id="lmSkip">דלגי על הליד ←</button>
         </div>
-        <div class="biz-fields" id="lmFields"></div>
-        <div id="lmExtra"></div>
+        <div class="tm-facts" id="lmFacts"></div>
+        <div class="tm-edit hidden" id="lmEdit">
+            <div class="biz-fields" id="lmFields"></div>
+            <div id="lmExtra"></div>
+        </div>
 
         <div class="modal-section-head">תיעוד שיחה</div>
         <div class="tm-callform">
@@ -244,7 +282,7 @@
             <div class="tm-chips" id="cfWho"></div>
             <input id="cfWhoOther" placeholder="או כתבי: למשל 'אחותה, רחל'">
             <div class="tm-lbl">מה נאמר בשיחה?</div>
-            <textarea id="cfSummary" rows="3" placeholder="מה היא אמרה, מה סוכם, מה לזכור לפעם הבאה"></textarea>
+            <textarea id="cfSummary" rows="2" placeholder="מה היא אמרה, מה סוכם, מה לזכור לפעם הבאה"></textarea>
             <div class="tm-callform-row">
                 <label>סטטוס אחרי השיחה <select id="cfStatus"></select></label>
                 <label>לחזור אליה <input type="datetime-local" id="cfNext"></label>
@@ -254,12 +292,19 @@
                 <label>סכום (₪) <input type="number" id="cfAmount" min="0" step="1" inputmode="numeric"></label>
                 <label>כמה כרטיסים <input type="number" id="cfTickets" min="0" step="1" inputmode="numeric"></label>
             </div>
+            <div class="tm-donate-row">
+                <span class="tm-lbl">התורם רוצה לתרום?</span>
+                <button type="button" class="tm-donate-btn" id="lmDonate">💳 תרומה באשראי</button>
+                <button type="button" class="btn secondary" id="lmSendLink">✉ שליחת קישור במייל</button>
+            </div>
+            <div class="tm-links" id="lmLinks"></div>
             <button class="btn" id="cfSave">שמירת השיחה</button>
             <div class="err-line" id="cfErr"></div>
         </div>
 
         <div class="modal-section-head">היסטוריית שיחות</div>
         <div id="lmCalls" class="tm-calls"></div>
+        <button type="button" class="tm-link hidden" id="lmMoreCalls"></button>
         <details class="tm-histbox" id="lmHistBox">
             <summary>🕓 היסטוריית שינויים בליד (<span id="lmHistCount">0</span>)</summary>
             <div id="lmHist" class="tm-hist-list"></div>
@@ -267,6 +312,30 @@
         <div class="tm-card-foot mgr-only"><button class="btn danger" id="lmDelete">מחיקת הליד</button></div>
     </div>
 </div>
+
+<!-- לוח התקדמות — תמיד בתחתית המסך, גם מעל כרטיס הליד -->
+<div class="tm-board hidden" id="tmBoard">
+    <div class="tb-part"><span class="tb-lbl">כולנו יחד</span><div class="tb-bar"><i id="tbTeamFill"></i></div><span class="tb-txt" id="tbTeamTxt"></span></div>
+    <div class="tb-part"><span class="tb-lbl">את היום</span><div class="tb-bar me"><i id="tbMeFill"></i></div><span class="tb-txt" id="tbMeTxt"></span></div>
+    <span class="tb-cheer" id="tbCheer"></span>
+</div>
+
+<!-- הודעה קופצת מהמנהלת -->
+<div class="modal-overlay hidden tm-pop" id="msgModal">
+    <div class="modal-box">
+        <div class="modal-head"><h3 id="msgTitle">הודעה מהמנהלת</h3></div>
+        <div id="msgList"></div>
+    </div>
+</div>
+<!-- רשימת המשימות הפתוחות -->
+<div class="modal-overlay hidden tm-pop" id="taskModal">
+    <div class="modal-box">
+        <div class="modal-head"><h3>המשימות שלי</h3><button class="modal-close" id="taskClose">✕</button></div>
+        <div id="taskList"></div>
+    </div>
+</div>
+<!-- התראה: תורם פתח מייל / לחץ על הקישור -->
+<div class="tm-toasts" id="tmToasts"></div>
 
 <script src="session.js"></script>
 <script src="telemarketing.js"></script>

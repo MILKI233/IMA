@@ -2,6 +2,7 @@
 // טלפנית רואה רק את הלידים שמשויכים אליה; מי שיש לה 'telemarketing_manage' רואה הכל,
 // מייבאת, משייכת ועורכת את רשימות הקבוצות והסטטוסים.
 import express from 'express';
+import { randomBytes } from 'node:crypto';
 import { read, utils, write } from 'xlsx';
 import { db, audit, hasFeature, getSetting, setSetting } from './db.js';
 import { sendMailTo, mailReady } from './integrations.js';
@@ -120,6 +121,20 @@ export function logLead(user, lead, action, details = '') {
   stampLead.run(user?.name || 'מערכת', lead.id);
 }
 
+// ליד שנמחק: היומן שלו נשאר (עם השם), אבל מנותק מהמספר — אחרת ליד חדש שיקבל את אותו מספר יירש את ההיסטוריה שלו
+function detachLead(id) {
+  db.prepare('UPDATE tm_history SET lead_id = NULL WHERE lead_id = ?').run(id);
+  try { db.prepare('DELETE FROM tm_links WHERE lead_id = ?').run(id); } catch { /* הטבלה נוצרת בהמשך הקובץ */ }
+}
+
+// תיקון חד-פעמי: רשומות יומן שנכתבו לפני שהליד הנוכחי נוצר שייכות לליד קודם שנמחק
+if (!getSetting('tm_hist_detached')) {
+  db.prepare(`UPDATE tm_history SET lead_id = NULL WHERE lead_id IS NOT NULL AND (
+    NOT EXISTS (SELECT 1 FROM tm_leads l WHERE l.id = tm_history.lead_id)
+    OR at < (SELECT created_at FROM tm_leads l WHERE l.id = tm_history.lead_id))`).run();
+  setSetting('tm_hist_detached', '1');
+}
+
 db.exec(`CREATE TABLE IF NOT EXISTS tm_prefs (
   user_id INTEGER PRIMARY KEY REFERENCES users(id),
   email TEXT,
@@ -234,6 +249,114 @@ function sendXlsx(res, sheetName, data, fileBase) {
   res.send(buf);
 }
 
+
+// ---- קישורי תרומה במייל, הודעות מהמנהלת ויעדים ----
+db.exec(`CREATE TABLE IF NOT EXISTS tm_links (
+  id INTEGER PRIMARY KEY,
+  token TEXT NOT NULL UNIQUE,
+  lead_id INTEGER NOT NULL,
+  user_id INTEGER,
+  user_name TEXT,
+  email TEXT,
+  sent_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  opened_at TEXT,
+  open_count INTEGER NOT NULL DEFAULT 0,
+  clicked_at TEXT,
+  click_count INTEGER NOT NULL DEFAULT 0,
+  seen_open INTEGER NOT NULL DEFAULT 0,
+  seen_click INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS tm_links_lead ON tm_links(lead_id);
+CREATE INDEX IF NOT EXISTS tm_links_user ON tm_links(user_id);
+CREATE TABLE IF NOT EXISTS tm_messages (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'message',
+  body TEXT NOT NULL,
+  target_user_id INTEGER,
+  from_id INTEGER,
+  from_name TEXT,
+  email_sent INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS tm_msg_reads (
+  message_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  read_at TEXT,
+  done_at TEXT,
+  PRIMARY KEY (message_id, user_id)
+);`);
+
+const nowSql = () => db.prepare(`SELECT datetime('now','localtime') t`).get().t;
+function donateSettings() {
+  return {
+    url: getSetting('tm_donate_url') || '',
+    subject: getSetting('tm_mail_subject') ?? 'קישור לתרומה — אמא במשמרת',
+    body: getSetting('tm_mail_body') ?? 'שלום {שם},\n\nתודה רבה על השיחה!\nכמו שדיברנו, זה הקישור המאובטח לתרומה:',
+    btn: getSetting('tm_mail_btn') || 'לתרומה בקישור מאובטח',
+  };
+}
+const fillText = (t, lead, user) => String(t || '').replaceAll('{שם}', lead.name || '').replaceAll('{טלפנית}', user?.name || '');
+// {שם} {טלפון} {מייל} {מזהה} {טלפנית} בקישור — כדי שהטופס של חברת הסליקה ייפתח כבר ממולא
+function fillDonate(url, lead, user) {
+  if (!url) return '';
+  const e = (v) => encodeURIComponent(v ?? '');
+  return url.replaceAll('{שם}', e(lead.name)).replaceAll('{טלפון}', e(lead.phone_norm || lead.phone))
+    .replaceAll('{מייל}', e(lead.email)).replaceAll('{מזהה}', e(lead.id)).replaceAll('{טלפנית}', e(user?.name));
+}
+function donorMailHtml(ds, lead, user, link, pixel) {
+  const esc2 = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  return `<div style="font-size:16px;white-space:pre-wrap">${esc2(fillText(ds.body, lead, user))}</div>
+    <p style="margin:22px 0"><a href="${esc2(link)}" style="background:#111;color:#fff;padding:12px 28px;border-radius:999px;text-decoration:none;display:inline-block;font-size:16px">${esc2(ds.btn)}</a></p>
+    <p style="color:#888;font-size:12px">אמא במשמרת${user?.name ? ' · ' + esc2(user.name) : ''}</p>
+    <img src="${esc2(pixel)}" width="1" height="1" alt="" style="display:block;border:0">`;
+}
+const linksFor = (leadId) => db.prepare('SELECT id, email, user_name, sent_at, opened_at, open_count, clicked_at, click_count FROM tm_links WHERE lead_id = ? ORDER BY id DESC').all(leadId);
+function goals() {
+  const g = (k) => Number(getSetting('tm_goal_' + k) || 0);
+  return { team_amount: g('team_amount'), team_count: g('team_count'), daily_amount: g('daily_amount'), daily_count: g('daily_count') };
+}
+// תרומה = שיחה שנרשם בה סכום או כרטיסים
+function boardFor(userId) {
+  const q = (where, ...a) => db.prepare(`SELECT COALESCE(SUM(amount),0) amount, COUNT(*) count FROM tm_calls
+    WHERE (COALESCE(amount,0) > 0 OR COALESCE(tickets,0) > 0) ${where}`).get(...a);
+  const today = `AND date(created_at) = date('now','localtime')`;
+  return {
+    goals: goals(),
+    team: q(''), teamToday: q(today),
+    me: q('AND user_id = ?', userId), meToday: q(`${today} AND user_id = ?`, userId),
+    callsToday: db.prepare(`SELECT COUNT(*) c FROM tm_calls WHERE user_id = ? AND date(created_at) = date('now','localtime')`).get(userId).c,
+  };
+}
+
+// קישור אישי מהמייל: פתיחת המייל (תמונה זעירה) ולחיצה על הכפתור נרשמות, ואז מעבר לדף התשלום.
+// בלי כניסה — התורם לא משתמש במערכת. הטוקן אקראי ולא ניתן לנחש.
+const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+export function tmPublicRouter() {
+  const r = express.Router();
+  const byToken = db.prepare('SELECT k.*, l.name, l.phone, l.phone_norm, l.email AS lead_email FROM tm_links k JOIN tm_leads l ON l.id = k.lead_id WHERE k.token = ?');
+  const markOpen = (k) => {
+    db.prepare(`UPDATE tm_links SET opened_at = COALESCE(opened_at, datetime('now','localtime')), open_count = open_count + 1 WHERE id = ?`).run(k.id);
+    if (!k.opened_at) logLead({ id: null, name: 'התורם' }, { id: k.lead_id, name: k.name, phone: k.phone }, 'התורם פתח את המייל', `מייל ${k.email}`);
+  };
+  r.get('/:token/o.gif', (req, res) => {
+    const k = byToken.get(req.params.token);
+    if (k) markOpen(k);
+    res.set({ 'Content-Type': 'image/gif', 'Cache-Control': 'no-store, no-cache, must-revalidate', Pragma: 'no-cache' }).send(PIXEL);
+  });
+  r.get('/:token', (req, res) => {
+    const k = byToken.get(req.params.token);
+    const url = donateSettings().url;
+    if (!k || !url) return res.status(404).send('<p dir="rtl" style="font-family:Arial;font-size:18px;text-align:center;margin-top:60px">הקישור אינו פעיל.</p>');
+    // לחיצה מוכיחה גם פתיחה, גם כשתוכנת המייל חסמה את התמונה
+    if (!k.opened_at) markOpen(k);
+    db.prepare(`UPDATE tm_links SET clicked_at = COALESCE(clicked_at, datetime('now','localtime')), click_count = click_count + 1 WHERE id = ?`).run(k.id);
+    if (!k.clicked_at) logLead({ id: null, name: 'התורם' }, { id: k.lead_id, name: k.name, phone: k.phone }, 'התורם לחץ על קישור התרומה', '');
+    res.redirect(302, fillDonate(url, { id: k.lead_id, name: k.name, phone: k.phone, phone_norm: k.phone_norm, email: k.lead_email }, { name: k.user_name }));
+  });
+  return r;
+}
+
 const LEAD_SELECT = `
   SELECT l.*, g.name AS group_name, s.name AS status_name, s.color AS status_color, s.is_closed,
          u.name AS assigned_name
@@ -278,6 +401,7 @@ export function telemarketingRouter({ mustLogin, events }) {
       telephonists: canManage(req) ? telephonists() : [],
       fields: TM_FIELDS.map(({ key, label }) => ({ key, label })),
       script: readScript(),
+      donateUrl: donateSettings().url,
       brand,
     });
   });
@@ -350,7 +474,7 @@ export function telemarketingRouter({ mustLogin, events }) {
       FROM tm_calls c LEFT JOIN tm_statuses sb ON sb.id = c.status_before LEFT JOIN tm_statuses sa ON sa.id = c.status_after
       WHERE c.lead_id = ? ORDER BY c.id DESC`).all(lead.id);
     const history = db.prepare('SELECT user_name, action, details, at FROM tm_history WHERE lead_id = ? ORDER BY id DESC LIMIT 300').all(lead.id);
-    res.json({ lead, calls, history });
+    res.json({ lead, calls, history, links: linksFor(lead.id), mailReady: mailReady() });
   });
 
   // עדכון פרטי ליד. טלפנית יכולה לעדכן פרטים, קבוצה, סטטוס ומועד חזרה — לא שיוך לטלפנית אחרת.
@@ -404,7 +528,8 @@ export function telemarketingRouter({ mustLogin, events }) {
     if (!lead) return;
     db.prepare('DELETE FROM tm_calls WHERE lead_id = ?').run(lead.id);
     db.prepare('DELETE FROM tm_leads WHERE id = ?').run(lead.id);
-    histIns.run(lead.id, lead.name || lead.phone, req.user.id, req.user.name, 'מחיקת ליד', [lead.name, lead.phone].filter(Boolean).join(' · '));
+    detachLead(lead.id);
+    histIns.run(null, lead.name || lead.phone, req.user.id, req.user.name, 'מחיקת ליד', [lead.name, lead.phone].filter(Boolean).join(' · '));
     audit(req.user.name, 'tm.lead.delete', 'tm_leads', lead.id, { name: lead.name, phone: lead.phone }, null);
     emit();
     res.json({ ok: true });
@@ -502,7 +627,8 @@ export function telemarketingRouter({ mustLogin, events }) {
     db.transaction(() => {
       for (const id of ids) {
         const l = db.prepare('SELECT name, phone FROM tm_leads WHERE id = ?').get(id);
-        if (l) histIns.run(id, l.name || l.phone, req.user.id, req.user.name, 'מחיקת ליד', [l.name, l.phone].filter(Boolean).join(' · '));
+        detachLead(id);
+        if (l) histIns.run(null, l.name || l.phone, req.user.id, req.user.name, 'מחיקת ליד', [l.name, l.phone].filter(Boolean).join(' · '));
         db.prepare('DELETE FROM tm_calls WHERE lead_id = ?').run(id);
         db.prepare('DELETE FROM tm_leads WHERE id = ?').run(id);
       }
@@ -845,6 +971,148 @@ export function telemarketingRouter({ mustLogin, events }) {
   router.post('/reminder/send-now', mustLogin, mustTmManage, async (req, res) => {
     try { res.json(await sendTmReminders({ only: req.body?.only ? Number(req.body.only) : null, siteUrl: siteUrl(req) })); }
     catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+
+  // ================= תרומה באשראי, קישור במייל, הודעות מהמנהלת, לוח התקדמות =================
+
+  // הגדרות התרומה: קישור חיצוני של חברת הסליקה + נוסח המייל לתורם
+  router.get('/donate-settings', mustLogin, mustTmManage, (req, res) => res.json({ ...donateSettings(), mailReady: mailReady() }));
+  router.put('/donate-settings', mustLogin, mustTmManage, (req, res) => {
+    const b = req.body || {};
+    const url = String(b.url ?? '').trim().slice(0, 2000);
+    if (url && !/^https:\/\//i.test(url)) return res.status(400).json({ error: 'הקישור צריך להתחיל ב-https://' });
+    const before = donateSettings();
+    setSetting('tm_donate_url', url);
+    setSetting('tm_mail_subject', String(b.subject ?? '').trim().slice(0, 200));
+    setSetting('tm_mail_body', String(b.body ?? '').slice(0, 6000));
+    setSetting('tm_mail_btn', String(b.btn ?? '').trim().slice(0, 60));
+    audit(req.user.name, 'tm.donate.update', 'settings', 'tm_donate', before, donateSettings());
+    res.json({ ok: true, ...donateSettings() });
+  });
+
+  // הטלפנית לחצה "תרומה באשראי" — נרשם ביומן, הקישור עצמו נפתח אצלה בחלונית
+  router.post('/leads/:id/donate-opened', mustLogin, (req, res) => {
+    const lead = loadLead(req, res);
+    if (!lead) return;
+    logLead(req.user, lead, 'פתיחת חלון תרומה', 'נפתח חלון התשלום של חברת הסליקה');
+    res.json({ ok: true, url: fillDonate(donateSettings().url, lead, req.user) });
+  });
+
+  // שליחת קישור תרומה לתורם במייל, עם קישור אישי שמראה אם פתח ואם לחץ
+  router.post('/leads/:id/send-link', mustLogin, async (req, res) => {
+    const lead = loadLead(req, res);
+    if (!lead) return;
+    const ds = donateSettings();
+    if (!ds.url) return res.status(400).json({ error: 'עוד לא הוגדר קישור תרומה (בלשונית "תרומה וקישור")' });
+    if (!mailReady()) return res.status(400).json({ error: 'המייל של המערכת לא מחובר' });
+    const email = clean(req.body?.email ?? lead.email, 200);
+    if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'צריך כתובת מייל תקינה של התורם' });
+    if (email !== lead.email) {
+      db.prepare(`UPDATE tm_leads SET email = ?, updated_at = datetime('now','localtime') WHERE id = ?`).run(email, lead.id);
+      logLead(req.user, lead, 'עדכון פרטים', `מייל: ${lead.email || '—'} ← ${email}`);
+    }
+    const token = randomBytes(12).toString('base64url');
+    const base = siteUrl(req);
+    try {
+      await sendMailTo({ to: email, subject: fillText(ds.subject, lead, req.user) || 'קישור לתרומה', html: donorMailHtml(ds, lead, req.user, `${base}/t/${token}`, `${base}/t/${token}/o.gif`) });
+    } catch (e) { return res.status(500).json({ error: 'המייל לא נשלח: ' + e.message }); }
+    db.prepare('INSERT INTO tm_links(token, lead_id, user_id, user_name, email) VALUES (?,?,?,?,?)').run(token, lead.id, req.user.id, req.user.name, email);
+    logLead(req.user, { ...lead, email }, 'שליחת קישור תרומה', `נשלח למייל ${email}`);
+    emit();
+    res.json({ ok: true, links: linksFor(lead.id) });
+  });
+
+  // ---- לוח התקדמות + מה שקופץ לטלפנית (הודעות, תורם שפתח קישור). נקרא כל חצי דקה ----
+  router.get('/pulse', mustLogin, (req, res) => {
+    const me = req.user.id;
+    const messages = db.prepare(`SELECT m.id, m.kind, m.body, m.from_name, m.created_at FROM tm_messages m
+      LEFT JOIN tm_msg_reads r ON r.message_id = m.id AND r.user_id = ?
+      WHERE m.archived = 0 AND (m.target_user_id IS NULL OR m.target_user_id = ?) AND COALESCE(m.from_id,0) != ?
+        AND r.read_at IS NULL AND m.created_at >= datetime('now','localtime','-14 day')
+      ORDER BY m.id`).all(me, me, me);
+    const tasks = db.prepare(`SELECT m.id, m.body, m.from_name, m.created_at, r.read_at FROM tm_messages m
+      LEFT JOIN tm_msg_reads r ON r.message_id = m.id AND r.user_id = ?
+      WHERE m.archived = 0 AND m.kind = 'task' AND (m.target_user_id IS NULL OR m.target_user_id = ?) AND r.done_at IS NULL
+        AND COALESCE(m.from_id,0) != ? ORDER BY m.id`).all(me, me, me);
+    const linkEvents = db.prepare(`SELECT k.id, k.lead_id, l.name, k.opened_at, k.clicked_at, k.seen_open, k.seen_click FROM tm_links k
+      JOIN tm_leads l ON l.id = k.lead_id
+      WHERE k.user_id = ? AND ((k.opened_at IS NOT NULL AND k.seen_open = 0) OR (k.clicked_at IS NOT NULL AND k.seen_click = 0))`).all(me);
+    res.json({ board: boardFor(me), messages, tasks, linkEvents });
+  });
+  router.post('/pulse/seen-links', mustLogin, (req, res) => {
+    const ids = (req.body?.ids || []).map(Number).filter(Boolean).slice(0, 200);
+    const up = db.prepare(`UPDATE tm_links SET seen_open = CASE WHEN opened_at IS NOT NULL THEN 1 ELSE seen_open END,
+      seen_click = CASE WHEN clicked_at IS NOT NULL THEN 1 ELSE seen_click END WHERE id = ? AND user_id = ?`);
+    for (const id of ids) up.run(id, req.user.id);
+    res.json({ ok: true });
+  });
+
+  // יעדים ללוח ההתקדמות
+  router.put('/goals', mustLogin, mustTmManage, (req, res) => {
+    const n = (v) => Math.max(0, Math.round(Number(v) || 0));
+    const b = req.body || {};
+    const before = goals();
+    for (const k of ['team_amount', 'team_count', 'daily_amount', 'daily_count']) if (b[k] !== undefined) setSetting('tm_goal_' + k, String(n(b[k])));
+    audit(req.user.name, 'tm.goals.update', 'settings', 'tm_goals', before, goals());
+    res.json({ ok: true, goals: goals() });
+  });
+
+  // ---- הודעות ומשימות מהמנהלת ----
+  router.get('/messages', mustLogin, mustTmManage, (req, res) => {
+    const people = telephonists();
+    const rows = db.prepare(`SELECT m.*, u.name AS target_name FROM tm_messages m LEFT JOIN users u ON u.id = m.target_user_id
+      WHERE m.archived = 0 ORDER BY m.id DESC LIMIT 100`).all();
+    const reads = db.prepare('SELECT user_id, read_at, done_at FROM tm_msg_reads WHERE message_id = ?');
+    res.json({ rows: rows.map((m) => {
+      const rr = new Map(reads.all(m.id).map((r) => [r.user_id, r]));
+      const aud = m.target_user_id ? people.filter((p) => p.id === m.target_user_id) : people;
+      const list = (m.target_user_id && !aud.length ? [{ id: m.target_user_id, name: m.target_name }] : aud)
+        .map((p) => ({ name: p.name, read_at: rr.get(p.id)?.read_at || null, done_at: rr.get(p.id)?.done_at || null }));
+      return { ...m, people: list };
+    }), mailReady: mailReady() });
+  });
+  router.post('/messages', mustLogin, mustTmManage, async (req, res) => {
+    const b = req.body || {};
+    const body = clean(b.body, 3000);
+    if (!body) return res.status(400).json({ error: 'צריך לכתוב את ההודעה' });
+    const kind = b.kind === 'task' ? 'task' : 'message';
+    const target = b.target_user_id ? Number(b.target_user_id) : null;
+    if (target && !db.prepare('SELECT 1 FROM users WHERE id = ? AND active = 1').get(target)) return res.status(400).json({ error: 'הטלפנית לא נמצאה' });
+    const r = db.prepare('INSERT INTO tm_messages(kind, body, target_user_id, from_id, from_name) VALUES (?,?,?,?,?)')
+      .run(kind, body, target, req.user.id, req.user.name);
+    audit(req.user.name, 'tm.message.create', 'tm_messages', r.lastInsertRowid, null, { kind, body, target });
+    // גם במייל — רק למי שיש לה כתובת בטבלת הסיכום
+    let mailed = 0; const mailErrors = [];
+    if (b.email && mailReady()) {
+      const to = db.prepare(`SELECT u.id, u.name, p.email FROM tm_prefs p JOIN users u ON u.id = p.user_id
+        WHERE u.active = 1 AND p.email IS NOT NULL AND p.email != ''`).all()
+        .filter((u) => (target ? u.id === target : telephonists().some((t) => t.id === u.id)));
+      for (const u of to) {
+        try {
+          await sendMailTo({ to: u.email, subject: kind === 'task' ? `משימה חדשה מ${req.user.name}` : `הודעה מ${req.user.name}`,
+            html: `<p>שלום ${h(u.name)},</p><p style="white-space:pre-wrap;font-size:16px">${h(body)}</p>
+              <p><a href="${h(siteUrl(req))}/telemarketing.html" style="background:#111;color:#fff;padding:10px 22px;border-radius:999px;text-decoration:none;display:inline-block">לכניסה לטלפנות</a></p>` });
+          mailed++;
+        } catch (e) { mailErrors.push(`${u.name}: ${e.message}`); }
+      }
+      db.prepare('UPDATE tm_messages SET email_sent = ? WHERE id = ?').run(mailed, r.lastInsertRowid);
+    }
+    res.json({ ok: true, id: r.lastInsertRowid, mailed, mailErrors });
+  });
+  router.delete('/messages/:id', mustLogin, mustTmManage, (req, res) => {
+    db.prepare('UPDATE tm_messages SET archived = 1 WHERE id = ?').run(Number(req.params.id));
+    audit(req.user.name, 'tm.message.archive', 'tm_messages', Number(req.params.id), null, null);
+    res.json({ ok: true });
+  });
+  // קראתי / ביצעתי — כל טלפנית לעצמה
+  router.post('/messages/:id/read', mustLogin, (req, res) => {
+    const m = db.prepare('SELECT * FROM tm_messages WHERE id = ? AND archived = 0').get(Number(req.params.id));
+    if (!m || (m.target_user_id && m.target_user_id !== req.user.id)) return res.status(404).json({ error: 'ההודעה לא נמצאה' });
+    db.prepare(`INSERT INTO tm_msg_reads(message_id, user_id, read_at, done_at) VALUES (?, ?, datetime('now','localtime'), ?)
+      ON CONFLICT(message_id, user_id) DO UPDATE SET read_at = COALESCE(read_at, excluded.read_at), done_at = COALESCE(excluded.done_at, done_at)`)
+      .run(m.id, req.user.id, req.body?.done ? nowSql() : null);
+    res.json({ ok: true });
   });
 
   return router;

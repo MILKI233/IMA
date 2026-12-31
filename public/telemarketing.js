@@ -77,6 +77,8 @@ async function start() {
     if (b.campaign_brand_logo) { $('#brandLogo').src = b.campaign_brand_logo; $('#brandLogo').style.display = 'block'; }
     fillSelects();
     loadLeads();
+    pulse();
+    setInterval(pulse, 30000);
 }
 
 function fillSelects() {
@@ -170,9 +172,74 @@ const FIELD_DEFS = [
     ['name', 'שם'], ['phone', 'טלפון'], ['phone2', 'טלפון נוסף'], ['email', 'מייל'], ['city', 'עיר'], ['address', 'כתובת'],
 ];
 
+let MAIL_READY = false;
+// שורה אחת קומפקטית במקום טופס פרטים מלא — העריכה נפתחת רק בלחיצה
+function renderFacts(lead, extraCount) {
+    const bits = [
+        lead.phone2 ? `☎ <span dir="ltr">${esc(lead.phone2)}</span>` : '',
+        lead.city || lead.address ? `📍 ${esc([lead.address, lead.city].filter(Boolean).join(', '))}` : '',
+        lead.email ? `✉ <span dir="ltr">${esc(lead.email)}</span>` : '',
+        lead.group_name ? `👥 ${esc(lead.group_name)}` : '',
+        META.canManage ? `👤 ${esc(lead.assigned_name || 'לא משויך')}` : '',
+        extraCount ? `➕ ${extraCount} פרטים מהאקסל` : '',
+    ].filter(Boolean);
+    $('#lmFacts').innerHTML = bits.map((b) => `<span class="f">${b}</span>`).join('') +
+        `<button type="button" class="tm-link" id="lmEditBtn">${$('#lmEdit').classList.contains('hidden') ? '✏️ עריכת פרטים' : '▴ סגירת העריכה'}</button>`;
+    $('#lmEditBtn').onclick = () => {
+        $('#lmEdit').classList.toggle('hidden');
+        $('#lmEditBtn').textContent = $('#lmEdit').classList.contains('hidden') ? '✏️ עריכת פרטים' : '▴ סגירת העריכה';
+    };
+}
+function renderLinks(links) {
+    $('#lmLinks').innerHTML = links.slice(0, 3).map((k) => `<div class="lk">
+        ✉ נשלח ל-<span dir="ltr">${esc(k.email)}</span> ${fmt(k.sent_at)}${k.user_name ? ' ע"י ' + esc(k.user_name) : ''}
+        ${k.opened_at ? `<span class="ok">👀 פתח את המייל ${fmt(k.opened_at)}</span>` : '<span class="no">עוד לא נפתח</span>'}
+        ${k.clicked_at ? `<span class="ok">✔ לחץ על קישור התרומה ${fmt(k.clicked_at)}${k.click_count > 1 ? ` (${k.click_count} פעמים)` : ''}</span>` : ''}
+    </div>`).join('');
+}
+const purchaseStatus = () => META.statuses.find((s) => s.active && s.is_purchase);
+function fillDonateUrl(url, lead) {
+    const e = (v) => encodeURIComponent(v ?? '');
+    return url.replaceAll('{שם}', e(lead.name)).replaceAll('{טלפון}', e(lead.phone_norm || lead.phone))
+        .replaceAll('{מייל}', e(lead.email)).replaceAll('{מזהה}', e(lead.id)).replaceAll('{טלפנית}', e(META.me.name));
+}
+// חלונית התשלום נפתחת מיד בלחיצה (אחרת הדפדפן חוסם אותה), והרישום ביומן יוצא ברקע
+function openDonate() {
+    if (!META.donateUrl) return alert(META.canManage ? 'עוד לא הוגדר קישור תרומה. מגדירים בלשונית "תרומה ויעדים".' : 'עוד לא הוגדר קישור תרומה. צריך לבקש מהמנהלת.');
+    const w = 520, hgt = Math.min(820, screen.availHeight - 60);
+    const win = window.open(fillDonateUrl(META.donateUrl, CURRENT), 'tmDonate',
+        `width=${w},height=${hgt},left=${Math.max(0, screen.availWidth - w - 40)},top=30,resizable=yes,scrollbars=yes`);
+    if (!win) return alert('הדפדפן חסם את החלונית. צריך לאשר חלונות קופצים לאתר הזה ולנסות שוב.');
+    api(`/api/tm/leads/${CURRENT.id}/donate-opened`, { method: 'POST', body: {} }).catch(() => {});
+    const ps = purchaseStatus();
+    if (ps) { $('#cfStatus').value = ps.id; togglePurchase(); }
+    $('#cfErr').textContent = '';
+    $('#cfPurchase').classList.add('flash');
+    setTimeout(() => $('#cfPurchase').classList.remove('flash'), 2500);
+    $('#cfAmount').focus();
+}
+async function sendDonateLink() {
+    if (!META.donateUrl) return alert('עוד לא הוגדר קישור תרומה (בלשונית "תרומה ויעדים").');
+    if (!MAIL_READY) return alert('המייל של המערכת לא מחובר, אז אי אפשר לשלוח.');
+    let email = CURRENT.email || '';
+    email = prompt('לאיזה מייל לשלוח את קישור התרומה?', email);
+    if (email === null) return;
+    const btn = $('#lmSendLink');
+    btn.disabled = true; btn.textContent = 'שולחת…';
+    try {
+        const r = await api(`/api/tm/leads/${CURRENT.id}/send-link`, { method: 'POST', body: { email: email.trim() } });
+        CURRENT.email = email.trim();
+        renderLinks(r.links);
+        btn.textContent = '✔ נשלח';
+        setTimeout(() => (btn.textContent = '✉ שליחת קישור במייל'), 2500);
+    } catch (e) { alert(e.message); btn.textContent = '✉ שליחת קישור במייל'; }
+    finally { btn.disabled = false; }
+}
+
 async function openLead(id, opts = {}) {
     if (!opts.next) NEXT_MODE = false;
-    const { lead, calls, history = [] } = await api('/api/tm/leads/' + id);
+    let { lead, calls, history = [], links = [], mailReady = false } = await api('/api/tm/leads/' + id);
+    MAIL_READY = mailReady;
     CURRENT = lead;
     $('#lmTitle').textContent = lead.name || lead.phone || 'ליד';
     const dial = $('#lmDial');
@@ -214,6 +281,9 @@ async function openLead(id, opts = {}) {
     const keys = Object.keys(extra);
     $('#lmExtra').innerHTML = keys.length
         ? `<div class="tm-extra"><b>פרטים נוספים מהאקסל</b>${keys.map((k) => `<div><span>${esc(k)}:</span> ${esc(extra[k])}</div>`).join('')}</div>` : '';
+    renderFacts(lead, keys.length);
+    if (!opts.keepEdit) $('#lmEdit').classList.add('hidden');
+    renderLinks(links);
 
     // טופס שיחה — מתאפס בכל פתיחה
     $('#cfWho').innerHTML = WHO.map((w) => `<button type="button">${esc(w)}</button>`).join('');
@@ -244,6 +314,12 @@ async function openLead(id, opts = {}) {
         $('#cfNext').value = `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}T10:00`;
     });
 
+    const allCalls = calls;
+    const showAll = !!opts.allCalls || calls.length <= 3;
+    calls = showAll ? calls : calls.slice(0, 2);
+    $('#lmMoreCalls').classList.toggle('hidden', showAll);
+    $('#lmMoreCalls').textContent = `הצגת כל ${allCalls.length} השיחות ▾`;
+    $('#lmMoreCalls').onclick = () => openLead(lead.id, { ...opts, next: NEXT_MODE, allCalls: true, keepEdit: !$('#lmEdit').classList.contains('hidden') });
     $('#lmCalls').innerHTML = calls.length ? calls.map((c) => `
         <div class="tm-callitem">
             <div class="meta">
@@ -317,6 +393,7 @@ async function saveCall() {
             body: { spoke_with: who, summary: $('#cfSummary').value, status_id: $('#cfStatus').value, next_call_at: $('#cfNext').value,
                 amount: $('#cfAmount').value, tickets: $('#cfTickets').value },
         });
+        pulse();
         if (NEXT_MODE) { NEXT_SKIP.push(CURRENT.id); loadLeads(); return goNext(); }
         await loadLeads();
         openLead(CURRENT.id);
@@ -653,7 +730,8 @@ function wire() {
         if (b.dataset.tab === 'settings') renderSettings();
         if (b.dataset.tab === 'history') loadHistory();
         if (b.dataset.tab === 'dist') loadDist();
-        if (b.dataset.tab === 'script') renderScriptEditor();
+        if (b.dataset.tab === 'msgs') loadMsgs();
+        if (b.dataset.tab === 'donate') loadDonate();
         if (b.dataset.tab === 'leads') loadLeads();
     });
     let t;
@@ -708,8 +786,12 @@ function wire() {
     $('#cfStatus').addEventListener('change', togglePurchase);
     $('#nextBtn').onclick = () => { NEXT_SKIP = []; goNext(); };
     $('#lmSkip').onclick = () => { NEXT_SKIP.push(CURRENT.id); goNext(); };
-    $('#scAdd').onclick = () => addObjectionRow();
-    $('#scSave').onclick = saveScript;
+    $('#lmDonate').onclick = openDonate;
+    $('#lmSendLink').onclick = sendDonateLink;
+    $('#mSend').onclick = sendMsg;
+    $('#dsSave').onclick = saveDonate;
+    $('#inboxBtn').onclick = openTasks;
+    $('#taskClose').onclick = () => $('#taskModal').classList.add('hidden');
     $('#remOn').onchange = async () => { try { await api('/api/tm/reminder', { method: 'PUT', body: { on: $('#remOn').checked } }); } catch (e) { alert(e.message); } };
     $('#remHour').onchange = async () => { try { await api('/api/tm/reminder', { method: 'PUT', body: { hour: Number($('#remHour').value) } }); } catch (e) { alert(e.message); } };
     $('#remSendNow').onclick = async () => {
@@ -740,6 +822,165 @@ function wire() {
     };
     // רענון שקט כל דקה — כדי ששיוכים חדשים מהמנהלת יופיעו בלי לרענן
     setInterval(() => { if (META && $('#leadModal').classList.contains('hidden') && $('#tab-leads').classList.contains('active')) loadLeads(); }, 60000);
+}
+
+/* ---------- לוח התקדמות, הודעות קופצות ומעקב קישורים — כל חצי דקה ---------- */
+const SHOWN_MSGS = new Set();
+let PULSE_BUSY = false;
+async function pulse() {
+    if (!META || PULSE_BUSY) return;
+    PULSE_BUSY = true;
+    try {
+        const r = await api('/api/tm/pulse');
+        renderBoard(r.board);
+        TASKS = r.tasks;
+        $('#inboxCount').textContent = r.tasks.length;
+        $('#inboxBtn').classList.toggle('has', r.tasks.length > 0);
+        $('#inboxBtn').style.display = META.canManage && !r.tasks.length ? 'none' : '';
+        const fresh = r.messages.filter((m) => !SHOWN_MSGS.has(m.id));
+        if (fresh.length) showMessages(r.messages);
+        if (r.linkEvents.length) {
+            r.linkEvents.forEach(linkToast);
+            api('/api/tm/pulse/seen-links', { method: 'POST', body: { ids: r.linkEvents.map((e) => e.id) } }).catch(() => {});
+            if (CURRENT && !$('#leadModal').classList.contains('hidden') && r.linkEvents.some((e) => e.lead_id === CURRENT.id))
+                api('/api/tm/leads/' + CURRENT.id).then((d) => renderLinks(d.links || [])).catch(() => {});
+        }
+    } catch { /* רשת נפלה רגע — ננסה שוב בעוד חצי דקה */ }
+    finally { PULSE_BUSY = false; }
+}
+
+function renderBoard(b) {
+    if (!b) return;
+    const g = b.goals;
+    const pct = (v, goal) => (goal ? Math.min(100, Math.round((v / goal) * 100)) : 0);
+    const cnt = (n) => (n === 1 ? 'תרומה אחת' : `${n} תרומות`);
+    // כולנו: לפי סכום אם יש יעד סכום, אחרת לפי מספר תרומות
+    const teamP = g.team_amount ? pct(b.team.amount, g.team_amount) : pct(b.team.count, g.team_count);
+    $('#tbTeamFill').style.width = teamP + '%';
+    $('#tbTeamTxt').innerHTML = `<b>${money(b.team.amount) || '₪0'}</b>${g.team_amount ? ` מתוך ${money(g.team_amount)}` : ''} · ${cnt(b.team.count)}${g.team_count ? ` מתוך ${g.team_count}` : ''}${g.team_amount || g.team_count ? ` · <b>${teamP}%</b>` : ''}`;
+    const meP = g.daily_amount ? pct(b.meToday.amount, g.daily_amount) : pct(b.meToday.count, g.daily_count);
+    $('#tbMeFill').style.width = meP + '%';
+    $('#tbMeTxt').innerHTML = `<b>${money(b.meToday.amount) || '₪0'}</b>${g.daily_amount ? ` מתוך ${money(g.daily_amount)}` : ''} · ${cnt(b.meToday.count)}${g.daily_count ? ` מתוך ${g.daily_count}` : ''} · ${b.callsToday} שיחות`;
+    let cheer = '';
+    const leftAmt = g.daily_amount - b.meToday.amount;
+    const leftCnt = g.daily_count - b.meToday.count;
+    if ((g.daily_amount && leftAmt <= 0) || (g.daily_count && leftCnt <= 0)) cheer = '🏆 הגעת ליעד היומי!';
+    else if (g.daily_count && leftCnt <= 2) cheer = `🔥 עוד ${leftCnt === 1 ? 'תרומה אחת' : leftCnt + ' תרומות'} ליעד!`;
+    else if (g.daily_amount && leftAmt <= g.daily_amount * 0.25) cheer = `🔥 עוד ${money(leftAmt)} ליעד!`;
+    else if (!b.callsToday) cheer = '☀️ בהצלחה! השיחה הראשונה היא הכי חשובה';
+    else if (b.meToday.count) cheer = '💪 כל הכבוד, ממשיכות!';
+    $('#tbCheer').textContent = cheer;
+    $('#tmBoard').classList.remove('hidden');
+    document.body.classList.add('has-board');
+}
+
+function showMessages(list) {
+    list.forEach((m) => SHOWN_MSGS.add(m.id));
+    $('#msgTitle').textContent = list.length > 1 ? `${list.length} הודעות מהמנהלת` : (list[0].kind === 'task' ? '📋 משימה חדשה' : '💬 הודעה מהמנהלת');
+    $('#msgList').innerHTML = list.map((m) => `<div class="tm-msg ${m.kind}" data-id="${m.id}">
+        <div class="w">${m.kind === 'task' ? '📋 משימה' : '💬 הודעה'} מ${esc(m.from_name || 'המנהלת')} · ${fmt(m.created_at)}</div>
+        <div class="b">${esc(m.body)}</div>
+        <div class="act">${m.kind === 'task'
+            ? '<button class="btn" data-a="done">✔ ביצעתי</button><button class="btn secondary" data-a="read">קראתי, אבצע אחר כך</button>'
+            : '<button class="btn" data-a="read">קראתי ✓</button>'}</div></div>`).join('');
+    $('#msgList').querySelectorAll('button[data-a]').forEach((btn) => btn.onclick = async () => {
+        const box = btn.closest('.tm-msg');
+        try { await api(`/api/tm/messages/${box.dataset.id}/read`, { method: 'POST', body: { done: btn.dataset.a === 'done' } }); } catch (e) { return alert(e.message); }
+        box.remove();
+        if (!$('#msgList').children.length) $('#msgModal').classList.add('hidden');
+        pulse();
+    });
+    $('#msgModal').classList.remove('hidden');
+}
+
+let TASKS = [];
+function openTasks() {
+    $('#taskList').innerHTML = TASKS.length ? TASKS.map((t) => `<div class="tm-msg task" data-id="${t.id}">
+        <div class="w">מ${esc(t.from_name || 'המנהלת')} · ${fmt(t.created_at)}</div>
+        <div class="b">${esc(t.body)}</div>
+        <div class="act"><button class="btn" data-a="done">✔ ביצעתי</button></div></div>`).join('')
+        : '<div class="empty">אין משימות פתוחות 🎉</div>';
+    $('#taskList').querySelectorAll('button[data-a]').forEach((btn) => btn.onclick = async () => {
+        const box = btn.closest('.tm-msg');
+        try { await api(`/api/tm/messages/${box.dataset.id}/read`, { method: 'POST', body: { done: true } }); } catch (e) { return alert(e.message); }
+        box.remove();
+        TASKS = TASKS.filter((t) => String(t.id) !== box.dataset.id);
+        $('#inboxCount').textContent = TASKS.length;
+        if (!TASKS.length) $('#taskList').innerHTML = '<div class="empty">אין משימות פתוחות 🎉</div>';
+    });
+    $('#taskModal').classList.remove('hidden');
+}
+
+function linkToast(e) {
+    const t = document.createElement('div');
+    t.className = 'tm-toast';
+    const clicked = e.clicked_at && !e.seen_click;
+    t.innerHTML = `<span>${clicked ? '💳' : '👀'} <b>${esc(e.name || 'התורם')}</b> ${clicked ? 'לחץ/ה על קישור התרומה' : 'פתח/ה את המייל עם קישור התרומה'}</span>
+        <button class="btn secondary">לכרטיס</button><button class="x">✕</button>`;
+    t.querySelector('.btn').onclick = () => { t.remove(); openLead(e.lead_id); };
+    t.querySelector('.x').onclick = () => t.remove();
+    $('#tmToasts').appendChild(t);
+    setTimeout(() => t.remove(), 60000);
+}
+
+/* ---------- ניהול: הודעות ומשימות ---------- */
+async function loadMsgs() {
+    const r = await api('/api/tm/messages');
+    $('#mTarget').innerHTML = '<option value="">כל הטלפניות</option>' + META.telephonists.map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join('');
+    $('#mEmail').disabled = !r.mailReady;
+    $('#mEmail').parentElement.title = r.mailReady ? 'נשלח רק למי שמילאו לה מייל בלשונית הסיכום' : 'המייל של המערכת לא מחובר';
+    $('#mList').innerHTML = r.rows.length ? r.rows.map((m) => {
+        const seen = m.people.filter((p) => p.read_at || p.done_at);
+        const done = m.people.filter((p) => p.done_at);
+        const notSeen = m.people.filter((p) => !p.read_at && !p.done_at);
+        return `<div class="tm-msg ${m.kind}">
+            <div class="w">${m.kind === 'task' ? '📋 משימה' : '💬 הודעה'} · ${fmt(m.created_at)} · ${esc(m.from_name || '')} → ${esc(m.target_name || 'כל הטלפניות')}${m.email_sent ? ` · ✉ נשלח ב-${m.email_sent} מיילים` : ''}</div>
+            <div class="b">${esc(m.body)}</div>
+            <div class="who">
+                <span class="ok">👀 ראו ${seen.length} מתוך ${m.people.length}</span>
+                ${m.kind === 'task' ? `<span class="ok">✔ ביצעו: ${done.length ? done.map((p) => esc(p.name)).join(', ') : '—'}</span>` : ''}
+                ${notSeen.length ? `<span class="no">עוד לא ראו: ${notSeen.map((p) => esc(p.name)).join(', ')}</span>` : ''}
+                <button class="tm-link" data-del="${m.id}">הסרה</button>
+            </div></div>`;
+    }).join('') : '<div class="empty">עוד לא נשלחו הודעות.</div>';
+    $('#mList').querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
+        if (!confirm('להסיר את ההודעה? היא תיעלם גם מהטלפניות.')) return;
+        await api('/api/tm/messages/' + b.dataset.del, { method: 'DELETE' });
+        loadMsgs();
+    });
+}
+async function sendMsg() {
+    const body = $('#mBody').value.trim();
+    if (!body) return alert('צריך לכתוב את ההודעה');
+    const kind = document.querySelector('input[name=mKind]:checked').value;
+    $('#mSend').disabled = true;
+    try {
+        const r = await api('/api/tm/messages', { method: 'POST', body: { kind, body, target_user_id: $('#mTarget').value || null, email: $('#mEmail').checked } });
+        $('#mBody').value = '';
+        $('#mSent').textContent = '✔ נשלח. יקפוץ אצלן תוך חצי דקה' + ($('#mEmail').checked ? ` · ${r.mailed} מיילים` : '') + (r.mailErrors?.length ? ` · נכשלו: ${r.mailErrors.join('; ')}` : '');
+        loadMsgs();
+    } catch (e) { alert(e.message); }
+    finally { $('#mSend').disabled = false; }
+}
+
+/* ---------- ניהול: תרומה ויעדים ---------- */
+async function loadDonate() {
+    const [d, p] = await Promise.all([api('/api/tm/donate-settings'), api('/api/tm/pulse')]);
+    $('#dsUrl').value = d.url; $('#dsSubject').value = d.subject; $('#dsBody').value = d.body; $('#dsBtn').value = d.btn;
+    $('#dsMail').textContent = d.mailReady ? '' : 'שימי לב: המייל של המערכת לא מחובר, ולכן שליחת קישור במייל לא תעבוד עד שמחברים אותו.';
+    const g = p.board.goals;
+    $('#gTeamAmount').value = g.team_amount || ''; $('#gTeamCount').value = g.team_count || '';
+    $('#gDailyAmount').value = g.daily_amount || ''; $('#gDailyCount').value = g.daily_count || '';
+    $('#dsSaved').textContent = '';
+}
+async function saveDonate() {
+    try {
+        const d = await api('/api/tm/donate-settings', { method: 'PUT', body: { url: $('#dsUrl').value, subject: $('#dsSubject').value, body: $('#dsBody').value, btn: $('#dsBtn').value } });
+        await api('/api/tm/goals', { method: 'PUT', body: { team_amount: $('#gTeamAmount').value, team_count: $('#gTeamCount').value, daily_amount: $('#gDailyAmount').value, daily_count: $('#gDailyCount').value } });
+        META.donateUrl = d.url;
+        $('#dsSaved').textContent = '✔ נשמר';
+        pulse();
+    } catch (e) { alert(e.message); }
 }
 
 wire();

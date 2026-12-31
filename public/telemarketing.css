@@ -128,3 +128,63 @@ table.tm-hist td.det { white-space: normal; min-width: 260px; line-height: 1.5; 
     .tm-filters select, .tm-filters input[type=search] { min-width: 0; flex: 1 1 45%; }
     .tm-next-btn { width: 100%; }
 }
+
+/* ---- כרטיס ליד קומפקטי ---- */
+#leadModal .modal-box.wide { padding: 18px 22px 80px; }
+#leadModal .modal-section-head { margin: 12px 0 6px; }
+.tm-card-top { margin: 2px 0 8px; }
+.tm-facts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; font-size: .9rem; }
+.tm-facts .f { background: #f1f4f8; border-radius: 999px; padding: 3px 11px; color: #34445a; }
+.tm-edit { background: #fbfcfd; border: 1px solid #e6ebf1; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+.tm-callform { padding: 12px; gap: 6px; }
+
+/* ---- תרומה באשראי + קישור במייל ---- */
+.tm-donate-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-top: 4px; border-top: 1px dashed #dde3ea; }
+.tm-donate-btn { background: #111; color: #fff; border: none; border-radius: 999px; padding: 9px 20px; font: inherit; font-weight: 700; cursor: pointer; }
+.tm-donate-btn:hover { background: #333; }
+.tm-links { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: #4a5a70; }
+.tm-links .lk { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.tm-links .ok { color: #1f7a4a; font-weight: 600; }
+.tm-links .no { color: #8a94a3; }
+.tm-purchase.flash { animation: tmFlash 1.2s ease 2; border-radius: 10px; }
+@keyframes tmFlash { 50% { background: #fff3c4; } }
+
+/* ---- לוח התקדמות בתחתית ---- */
+body.has-board { padding-bottom: 64px; }
+.tm-board { position: fixed; inset-inline: 0; bottom: 0; z-index: 140; display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center;
+    justify-content: center; padding: 8px 16px; background: rgba(17,17,17,.94); color: #fff; font-size: .88rem; box-shadow: 0 -4px 18px rgba(0,0,0,.18); }
+.tb-part { display: flex; align-items: center; gap: 8px; }
+.tb-lbl { color: #c9c9d6; font-size: .8rem; }
+.tb-bar { width: 150px; height: 9px; background: rgba(255,255,255,.18); border-radius: 999px; overflow: hidden; }
+.tb-bar i { display: block; height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #a855f7, #ec4899); transition: width .8s ease; }
+.tb-bar.me i { background: linear-gradient(90deg, #f59e0b, #ec4899); }
+.tb-txt b { color: #fff; }
+.tb-cheer { font-weight: 700; color: #ffd27a; }
+@media (max-width: 700px) { .tb-bar { width: 80px; } .tm-board { font-size: .78rem; gap: 4px 12px; } body.has-board { padding-bottom: 92px; } }
+
+/* ---- הודעות ומשימות ---- */
+.tm-pop { z-index: 160; }
+.tm-inbox-btn { position: absolute; inset-inline-end: 100px; top: 22px; background: rgba(255,255,255,.18); color: #fff; border: none;
+    border-radius: 999px; padding: 6px 14px; font: inherit; cursor: pointer; }
+.tm-inbox-btn b { background: rgba(255,255,255,.25); border-radius: 999px; padding: 0 7px; margin-inline-start: 4px; }
+.tm-inbox-btn.has b { background: #ec4899; }
+.tm-msg { border: 1px solid #e6ebf1; border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; background: #fff; }
+.tm-msg.task { border-inline-start: 4px solid #ec4899; }
+.tm-msg.message { border-inline-start: 4px solid #a855f7; }
+.tm-msg .w { font-size: .8rem; color: #6b7a90; margin-bottom: 4px; }
+.tm-msg .b { white-space: pre-wrap; font-size: 1.05rem; line-height: 1.6; }
+.tm-msg .act { display: flex; gap: 8px; margin-top: 10px; }
+.tm-msg .who { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: .85rem; align-items: center; }
+.tm-msg .who .ok { color: #1f7a4a; }
+.tm-msg .who .no { color: #b4561c; }
+.tm-toasts { position: fixed; top: 16px; inset-inline-start: 16px; z-index: 170; display: flex; flex-direction: column; gap: 8px; max-width: 380px; }
+.tm-toast { background: #fff; border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.22); padding: 10px 12px; display: flex; gap: 8px;
+    align-items: center; border-inline-start: 4px solid #2e8b57; animation: tmIn .3s ease; }
+.tm-toast span { flex: 1; font-size: .92rem; }
+.tm-toast .x { background: none; border: none; cursor: pointer; color: #888; }
+@keyframes tmIn { from { transform: translateY(-10px); opacity: 0; } }
+.tm-wide-input { width: 100%; padding: 9px 12px; border: 1px solid #d5dde7; border-radius: 10px; font: inherit; box-sizing: border-box; margin-bottom: 6px; }
+.tm-goals { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 16px; }
+.tm-goals label { display: flex; flex-direction: column; gap: 4px; font-size: .88rem; color: #4a5a70; }
+.tm-goals input { padding: 8px 10px; border: 1px solid #d5dde7; border-radius: 10px; font: inherit; }
+@media (max-width: 700px) { .tm-inbox-btn { position: static; margin-top: 10px; } }

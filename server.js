@@ -12,7 +12,7 @@ import { integrationsRouter, scheduleAutoBackup, scheduleDailyReport, sendUrgent
 import { createYemotRouter } from './server/yemot.js';
 import { createCampaignYemotRouter } from './server/campaign-yemot.js';
 import { campaignApiRouter } from './server/campaign-api.js';
-import { telemarketingRouter, scheduleTmReminders } from './server/telemarketing.js';
+import { telemarketingRouter, scheduleTmReminders, tmPublicRouter } from './server/telemarketing.js';
 import { sinitApiRouter, syncSinitBusinesses, syncAnswersDoc } from './server/sinit-api.js';
 import { scheduleCampaignSheetsSync, getCampaignSheetsCache, syncCampaignSheets, pushSheetUpdate, checkSyncPassword, POINTS_SHEET_ID, HUBS_SHEET_ID, MANUAL_POINTS_TAB, MANUAL_POINTS_COLS } from './server/sheets-sync.js';
 
@@ -937,6 +937,8 @@ const campaignOrShare = (req, res, next) =>
   (req.header('x-share-token') ? next() : requireFeature('campaign')(req, res, next));
 app.use('/api/sinit', campaignOrShare, sinitApiRouter({ mustLogin, mustManager, requireFeature, events }));
 app.use('/api/tm', requireFeature('telemarketing'), telemarketingRouter({ mustLogin, events }));
+// קישור התרומה שהתורם מקבל במייל — בלי כניסה, רושם פתיחה ולחיצה ומעביר לדף התשלום
+app.use('/t', tmPublicRouter());
 app.use('/yemot-campaign', createCampaignYemotRouter({ events }));
 
 // הקמפיין האמיתי ("אוצרותינו") רץ על ימות המשיח ומסונכרן דרך Google Sheets.
