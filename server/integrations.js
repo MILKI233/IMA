@@ -18,6 +18,9 @@ const SETTING_KEYS = [
   // שליחת מייל דרך Resend — חלופה ל-Gmail כשאין גישה להגדרות החשבון או לסיסמאות אפליקציה
   { key: 'resend_api_key', secret: true },
   { key: 'resend_from', secret: false },     // כתובת השולח (דומיין מאומת ב-Resend, או onboarding@resend.dev לבדיקה)
+  // שליחה דרך דיוורית — מפתח שליחה מהגדרות החשבון שם; המייל יוצא מהדומיין המאומת של דיוורית
+  { key: 'divoor_api_key', secret: true },
+  { key: 'divoor_from_name', secret: false }, // שם השולח שהנמען רואה (ריק = מה שמוגדר בדיוורית)
   { key: 'backup_dir', secret: false },
   { key: 'backup_auto', secret: false },        // '1' = גיבוי יומי אוטומטי
   { key: 'update_source', secret: false },      // תיקייה או URL לעדכוני גרסה
@@ -39,6 +42,7 @@ function mailer() {
 }
 
 export function mailProvider() {
+  if (getSetting('divoor_api_key')) return 'divoor';
   if (getSetting('resend_api_key')) return 'resend';
   if (getSetting('gmail_user') && getSetting('gmail_app_password')) return 'gmail';
   return null;
@@ -47,9 +51,26 @@ export function mailProvider() {
 export const mailReady = () => mailProvider() !== null;
 
 // כתובת השולח: ב-Resend חייבת להיות על דומיין מאומת, או onboarding@resend.dev לבדיקות
-export const mailFrom = () => (mailProvider() === 'resend'
+export const mailFrom = () => (mailProvider() === 'divoor' ? 'דיוורית (כתובת השולח שמוגדרת שם)' : mailProvider() === 'resend'
   ? (getSetting('resend_from') || 'onboarding@resend.dev')
   : getSetting('gmail_user'));
+
+const DIVOOR_URL = () => (process.env.DIVOOR_URL || 'https://divoor.app').replace(/\/$/, '');
+async function sendViaDivoor({ to, subject, html }) {
+  const res = await fetch(`${DIVOOR_URL()}/api/v1/send`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${getSetting('divoor_api_key')}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ to, subject, html, fromName: getSetting('divoor_from_name') || undefined }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(`דיוורית: ${data?.error || `שגיאה ${res.status}`}`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
 
 async function sendViaResend({ to, subject, html }) {
   const res = await fetch('https://api.resend.com/emails', {
@@ -77,6 +98,7 @@ async function sendViaResend({ to, subject, html }) {
 export async function deliverMail({ to, subject, html }) {
   if (!to) throw new Error('לא צוינה כתובת מייל ליעד');
   const body = `<div dir="rtl" style="font-family:Arial,sans-serif;line-height:1.7">${html}</div>`;
+  if (mailProvider() === 'divoor') return sendViaDivoor({ to, subject, html: body });
   if (mailProvider() === 'resend') return sendViaResend({ to, subject, html: body });
   await mailer().sendMail({ from: getSetting('gmail_user'), to, subject, html: body });
   return { to };
@@ -506,9 +528,9 @@ export function integrationsRouter({ mustLogin, mustManager, requireFeature }) {
   r.post('/email/test', mustLogin, requireFeature('integrations'), async (req, res) => {
     try {
       await deliverMail({
-        to: req.body?.to || mailFrom(),
+        to: req.body?.to || (mailProvider() === 'divoor' ? getSetting('report_email') : mailFrom()),
         subject: 'בדיקת חיבור – מערכת אמא במשמרת',
-        html: `✅ החיבור למייל עובד! נשלח דרך ${mailProvider() === 'resend' ? 'Resend' : 'Gmail'}.`,
+        html: `✅ החיבור למייל עובד! נשלח דרך ${({ divoor: 'דיוורית', resend: 'Resend' })[mailProvider()] || 'Gmail'}.`,
       });
       res.json({ ok: true });
     } catch (e) { res.status(400).json({ error: e.message }); }

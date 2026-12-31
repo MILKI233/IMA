@@ -2547,6 +2547,18 @@ async function renderSinitAdminCards(main) {
     </div>
     <div id="si-doc-result" class="sub muted" style="margin-top:6px"></div>
 
+    <div class="section-title">שליחה דרך דיוורית</div>
+    <p class="sub muted">המיילים יוצאים מהדומיין ומכתובת השולח שמוגדרים בחשבון בדיוורית. יוצרים מפתח בדיוורית ← הגדרות ← "שליחה ממערכת אחרת", ומדביקים כאן.
+      כשיש מפתח דיוורית, כל המיילים של המערכת יוצאים דרכה.</p>
+    <div class="row">
+      <div style="flex:2"><label class="sub muted">מפתח שליחה מדיוורית</label><br><input class="in" id="si-divoor-key" type="password" style="width:100%" placeholder="dv_..." value="${esc(ov.divoorKeySet ? '••••••••' : '')}"></div>
+      <div><label class="sub muted">שם השולח (לא חובה)</label><br><input class="in" id="si-divoor-name" placeholder="אמא במשמרת" value="${esc(ov.divoorFromName || '')}"></div>
+      <div style="align-self:end"><button class="btn-secondary" id="si-save-divoor">שמירה</button></div>
+      <div style="align-self:end"><button class="btn-secondary" id="si-test-divoor">שליחת ניסיון אליי</button></div>
+    </div>
+    <div class="sub" style="margin-top:6px">${ov.mailProvider === 'divoor' ? '<span style="color:#12805c">✔</span> המיילים יוצאים עכשיו דרך דיוורית' : '<span class="muted">עוד לא מחובר</span>'}</div>
+    <div id="si-divoor-result" class="sub" style="margin-top:6px"></div>
+
     <div class="section-title">שליחה דרך Resend (במקום Gmail)</div>
     <p class="sub muted">כשאין גישה להגדרות חשבון הגוגל, זו הדרך הפשוטה: נרשמים ב-resend.com (חינם עד 3,000 מיילים בחודש),
       יוצרים מפתח ב-<b>API Keys</b> ומדביקים כאן. אין סיסמאות ואין אימות דו-שלבי.
@@ -2625,6 +2637,26 @@ async function renderSinitAdminCards(main) {
         : '<span style="color:#b7791f">⚠ המסמך נקרא בהצלחה אבל לא נמצאו בו זוגות שאלה-תשובה. יש לכתוב שורת "שאלה: ..." ואחריה "תשובה: ...".</span>';
       render();
     } catch (e) { box.innerHTML = `<span style="color:#c1362f">✕ ${esc(e.message || 'השליפה נכשלה')}</span>`; }
+  });
+  $('#si-save-divoor').addEventListener('click', async () => {
+    const key = $('#si-divoor-key').value.trim();
+    const payload = { divoor_from_name: $('#si-divoor-name').value.trim() };
+    if (/^•+$/.test(key)) { /* לא שונה */ } else if (key && !/^dv_/.test(key)) { toast('מפתח דיוורית מתחיל ב-dv_', 'err'); return; } else payload.divoor_api_key = key;
+    try {
+      await api('/api/integrations/settings', { method: 'PUT', body: payload });
+      toast(key ? 'החיבור לדיוורית נשמר' : 'החיבור לדיוורית הוסר', 'ok');
+      render();
+    } catch (e) { toast(e.message || 'השמירה נכשלה', 'err'); }
+  });
+  $('#si-test-divoor').addEventListener('click', async () => {
+    const to = prompt('לאיזו כתובת לשלוח מייל ניסיון?');
+    if (!to) return;
+    const box = $('#si-divoor-result');
+    box.textContent = 'שולחת...';
+    try {
+      await api('/api/integrations/email/test', { method: 'POST', body: { to: to.trim() } });
+      box.innerHTML = `<span style="color:#12805c">✔ נשלח ל-${esc(to)}. כדאי לבדוק שהגיע (וגם בספאם).</span>`;
+    } catch (e) { box.innerHTML = `<span style="color:#c1362f">✕ ${esc(e.message || 'השליחה נכשלה')}</span>`; }
   });
   $('#si-save-resend').addEventListener('click', async () => {
     const key = $('#si-resend-key').value.trim();

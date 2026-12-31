@@ -878,7 +878,7 @@ export function sinitApiRouter({ mustLogin, mustManager, requireFeature, events 
             adminName: getAllCampaignSettings().campaign_admin_name,
             // Resend שולח מ-onboarding@resend.dev עד שמאמתים דומיין, ואז רק
             // לכתובת של בעל החשבון. זה מה שמאפשר להזהיר במסך הניהול.
-            mailDomainVerified: mailProvider() === 'resend' && !/@resend\.dev$/i.test(mailFrom() || ''),
+            mailDomainVerified: mailProvider() === 'divoor' || (mailProvider() === 'resend' && !/@resend\.dev$/i.test(mailFrom() || '')),
             aiReady: !!getSetting('anthropic_api_key'),
             mailReady: mailReady(),
             mailProvider: mailProvider(),
@@ -894,6 +894,8 @@ export function sinitApiRouter({ mustLogin, mustManager, requireFeature, events 
             })(),
             resendKeySet: !!getSetting('resend_api_key'),
             resendFrom: getSetting('resend_from') || '',
+            divoorKeySet: !!getSetting('divoor_api_key'),
+            divoorFromName: getSetting('divoor_from_name') || '',
             sheetsSyncedAt: cache.syncedAt,
             sheetsError: cache.error,
             recruitedRows: (cache.recruitedProducts || []).length,
