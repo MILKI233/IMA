@@ -237,3 +237,15 @@ body.not-mgr main.c-main { padding-top: 18px; }
 .gp-edit { border-top: 1px solid #eee; margin-top: 16px; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .gp-edit label { display: flex; flex-direction: column; gap: 3px; font-size: .85rem; color: #4a5a70; }
 .gp-edit input { padding: 8px 10px; border: 1px solid #d5dde7; border-radius: 10px; font: inherit; }
+
+/* ---- הרשאות: מה שהמנהלת כיבתה לא מופיע אצל הטלפנית ---- */
+body.no-mail #actMail, body.no-whatsapp #actWa, body.no-donate #lmDonate, body.no-edit #actEdit, body.no-history .tm-hist-sec,
+body.no-history #lmMoreCalls, body.no-board #tmBoard, body.no-board #goalsFab, body.no-search #fQ, body.no-due .due-lbl { display: none !important; }
+body.no-board.has-board { padding-bottom: 0; }
+/* ---- צוות ---- */
+.tm-in { border: 1px solid #e3e8ef; border-radius: 8px; padding: 6px 9px; font: inherit; width: 100%; min-width: 120px; box-sizing: border-box; }
+.tm-in.code { max-width: 130px; letter-spacing: 1px; }
+#teamTable td.lnk { white-space: nowrap; }
+.tm-perm-table th.c, .tm-perm-table td.c { text-align: center; font-size: .82rem; }
+.tm-perm-table td.c input { width: 18px; height: 18px; cursor: pointer; }
+.tm-perm-table tr.defaults { background: #faf5ff; }

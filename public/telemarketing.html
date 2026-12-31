@@ -33,6 +33,7 @@
 <nav class="c-nav" id="tmNav">
     <button data-tab="leads" class="active">הלידים</button>
     <button data-tab="dist" class="mgr-only">חלוקת לידים</button>
+    <button data-tab="team" class="mgr-only">צוות</button>
     <button data-tab="msgs" class="mgr-only">הודעות</button>
     <button data-tab="summary" class="mgr-only">סיכום</button>
     <button data-tab="import" data-group="more" class="mgr-only">⚙ עוד</button>
@@ -59,7 +60,7 @@
             <select id="fGroup" class="mgr-only"><option value="">כל הקבוצות</option></select>
             <select id="fAssigned" class="mgr-only"><option value="">כל הטלפניות</option><option value="none">— לא משויכים —</option></select>
             <label class="tm-check mgr-only"><input type="checkbox" id="fOpen" checked> רק פתוחים</label>
-            <label class="tm-check"><input type="checkbox" id="fDue"> לחזור עד היום</label>
+            <label class="tm-check due-lbl"><input type="checkbox" id="fDue"> לחזור עד היום</label>
             <span class="tm-spacer"></span>
             <button class="btn secondary mgr-only" id="addLeadBtn">➕ ליד חדש</button>
             <button class="btn secondary mgr-only" id="exportBtn">⬇ אקסל</button>
@@ -133,6 +134,26 @@
             <button class="btn secondary" id="remSendNow">שליחה עכשיו לכולן (בדיקה)</button>
         </div>
         <div id="remResult" class="tm-result hidden"></div>
+    </div>
+</section>
+
+<!-- ===== צוות ===== -->
+<section class="c-section" id="tab-team">
+    <div class="card">
+        <h2>הטלפניות</h2>
+        <p class="hint">כל טלפנית נכנסת עם הקוד שלה, או בלחיצה על הקישור האישי שלה בלי להקליד כלום. "קישור חדש" מבטל את הקודם.</p>
+        <div class="row">
+            <input id="tmNewName" class="tm-wide-input" style="max-width:260px;margin:0" placeholder="שם הטלפנית">
+            <input id="tmNewCode" class="tm-wide-input" style="max-width:160px;margin:0" inputmode="numeric" placeholder="קוד (לא חובה)">
+            <button class="btn" id="tmAddUser">➕ הוספת טלפנית</button>
+        </div>
+        <div class="tm-table-wrap"><table class="tm-table" id="teamTable"></table></div>
+    </div>
+    <div class="card">
+        <h2>מה כל טלפנית רואה</h2>
+        <p class="hint">מסירים סימון, והכפתור נעלם אצלה. השורה העליונה קובעת מה טלפנית חדשה מקבלת.</p>
+        <div class="tm-table-wrap"><table class="tm-table tm-perm-table" id="permTable"></table></div>
+        <button class="btn secondary" id="permApplyAll">להחיל את השורה העליונה על כולן</button>
     </div>
 </section>
 
@@ -307,8 +328,8 @@
         </div>
         <div class="err-line" id="cfErr"></div>
 
-        <div class="modal-section-head">היסטוריית שיחות</div>
-        <div id="lmCalls" class="tm-calls"></div>
+        <div class="modal-section-head tm-hist-sec">היסטוריית שיחות</div>
+        <div id="lmCalls" class="tm-calls tm-hist-sec"></div>
         <button type="button" class="tm-link hidden" id="lmMoreCalls"></button>
         <details class="tm-histbox mgr-only" id="lmHistBox">
             <summary>🕓 היסטוריית שינויים בליד (<span id="lmHistCount">0</span>)</summary>

@@ -75,6 +75,7 @@ async function start() {
     if (b.campaign_brand_accent) root.setProperty('--c-raspberry', b.campaign_brand_accent);
     if (b.campaign_brand_dark) root.setProperty('--c-dark', b.campaign_brand_dark);
     if (b.campaign_brand_logo) { $('#brandLogo').src = b.campaign_brand_logo; $('#brandLogo').style.display = 'block'; }
+    applyPerms();
     fillSelects();
     loadLeads();
     pulse();
@@ -786,6 +787,7 @@ function wire() {
         if (b.dataset.tab === 'history') loadHistory();
         if (b.dataset.tab === 'dist') loadDist();
         if (b.dataset.tab === 'msgs') loadMsgs();
+        if (b.dataset.tab === 'team') loadTeam();
         if (b.dataset.tab === 'donate') loadDonate();
         if (b.dataset.tab === 'leads') loadLeads();
     });
@@ -847,6 +849,11 @@ function wire() {
     $('#mlCancel').onclick = () => $('#lmMail').classList.add('hidden');
     $('#actEdit').onclick = () => { $('#lmEdit').classList.toggle('hidden'); $('#actEdit').classList.toggle('on', !$('#lmEdit').classList.contains('hidden')); };
     $('#mSend').onclick = sendMsg;
+    $('#tmAddUser').onclick = addTeamUser;
+    $('#permApplyAll').onclick = async () => {
+        if (!confirm('להחיל את ההגדרות של "טלפנית חדשה" על כל הטלפניות?')) return;
+        try { await api('/api/tm/team-defaults', { method: 'PUT', body: { perms: TEAM.defaults, apply_all: true } }); loadTeam(); toast('✔ הוחל על כולן'); } catch (e) { alert(e.message); }
+    };
     $('#goalsFab').onclick = toggleGoals;
     $('#goalsClose').onclick = toggleGoals;
     $('#gSave').onclick = saveGoals;
@@ -1044,6 +1051,89 @@ async function saveGoals() {
     } catch (e) { alert(e.message); }
 }
 
+/* ---------- הרשאות: מה הטלפנית רואה ---------- */
+function applyPerms() {
+    const p = META.perms || {};
+    for (const k of Object.keys(p)) document.body.classList.toggle('no-' + k, !p[k]);
+    if (!p.due) $('#fDue').checked = false;
+    if (!p.search) $('#fQ').value = '';
+}
+
+/* ---------- ניהול: צוות ---------- */
+let TEAM = null;
+async function loadTeam() {
+    TEAM = await api('/api/tm/team');
+    const site = location.origin;
+    $('#teamTable').innerHTML = `<thead><tr><th>שם</th><th>קוד כניסה</th><th>קישור אישי</th><th>פעילה</th></tr></thead><tbody>` +
+        (TEAM.rows.map((u) => `<tr data-id="${u.id}" class="${u.active ? '' : 'closed'}">
+            <td><input class="tm-in" data-f="name" value="${esc(u.name)}"></td>
+            <td><input class="tm-in code" data-f="code" value="${esc(u.code)}" inputmode="numeric" dir="ltr"></td>
+            <td class="lnk">${u.link ? `<button class="btn secondary" data-a="copy">📋 העתקה</button>` : ''}
+                <button class="tm-link" data-a="wa">💬 שליחה בוואטסאפ</button> <button class="tm-link" data-a="new">קישור חדש</button></td>
+            <td><label class="tm-check"><input type="checkbox" data-f="active" ${u.active ? 'checked' : ''}></label></td>
+        </tr>`).join('') || '<tr><td colspan="4" class="empty">עוד אין טלפניות. מוסיפים למעלה.</td></tr>') + '</tbody>';
+    const patch = async (id, body) => {
+        const r = await api('/api/tm/team/' + id, { method: 'PATCH', body });
+        const i = TEAM.rows.findIndex((x) => x.id === r.row.id); if (i >= 0) TEAM.rows[i] = r.row;
+        return r.row;
+    };
+    $('#teamTable').querySelectorAll('tr[data-id]').forEach((tr) => {
+        const id = Number(tr.dataset.id);
+        const row = () => TEAM.rows.find((x) => x.id === id);
+        const full = () => site + row().link;
+        tr.querySelectorAll('input[data-f]').forEach((inp) => inp.onchange = async () => {
+            try {
+                await patch(id, { [inp.dataset.f]: inp.type === 'checkbox' ? inp.checked : inp.value });
+                inp.style.outline = '2px solid #2e8b57'; setTimeout(() => (inp.style.outline = ''), 900);
+                if (inp.dataset.f !== 'code') loadTeam();
+            } catch (e) { alert(e.message); loadTeam(); }
+        });
+        tr.querySelector('[data-a=copy]')?.addEventListener('click', async () => {
+            await navigator.clipboard.writeText(full()); toast('📋 הקישור הועתק');
+        });
+        tr.querySelector('[data-a=wa]').onclick = () => {
+            const u = row();
+            const text = `שלום ${u.name}, זה הקישור שלך לטלפנות של אמא במשמרת:\n${full()}\n(או כניסה עם הקוד ${u.code})`;
+            window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+        };
+        tr.querySelector('[data-a=new]').onclick = async () => {
+            if (!confirm('ליצור קישור חדש? הקישור הקודם יפסיק לעבוד.')) return;
+            try { await patch(id, { new_link: true }); loadTeam(); toast('נוצר קישור חדש'); } catch (e) { alert(e.message); }
+        };
+    });
+    renderPermTable();
+}
+function renderPermTable() {
+    const L = TEAM.permList;
+    const cells = (perms, attr) => L.map(([k]) => `<td class="c"><input type="checkbox" ${attr} data-k="${k}" ${perms[k] ? 'checked' : ''}></td>`).join('');
+    $('#permTable').innerHTML = `<thead><tr><th></th>${L.map(([, label]) => `<th class="c">${esc(label)}</th>`).join('')}</tr></thead><tbody>
+        <tr class="defaults"><td><b>טלפנית חדשה</b></td>${cells(TEAM.defaults, 'data-def="1"')}</tr>
+        ${TEAM.rows.filter((u) => u.active).map((u) => `<tr data-id="${u.id}"><td>${esc(u.name)}</td>${cells(u.perms, '')}</tr>`).join('')}</tbody>`;
+    $('#permTable').querySelectorAll('input[type=checkbox]').forEach((cb) => cb.onchange = async () => {
+        try {
+            if (cb.dataset.def) {
+                const r = await api('/api/tm/team-defaults', { method: 'PUT', body: { perms: { [cb.dataset.k]: cb.checked } } });
+                TEAM.defaults = r.defaults;
+            } else {
+                const id = Number(cb.closest('tr').dataset.id);
+                await api('/api/tm/team/' + id, { method: 'PATCH', body: { perms: { [cb.dataset.k]: cb.checked } } });
+            }
+            cb.parentElement.style.background = '#e7f6ee'; setTimeout(() => (cb.parentElement.style.background = ''), 700);
+        } catch (e) { alert(e.message); cb.checked = !cb.checked; }
+    });
+}
+async function addTeamUser() {
+    const name = $('#tmNewName').value.trim();
+    if (!name) return alert('צריך שם');
+    try {
+        const r = await api('/api/tm/team', { method: 'POST', body: { name, code: $('#tmNewCode').value.trim() } });
+        $('#tmNewName').value = ''; $('#tmNewCode').value = '';
+        toast(`✔ ${esc(r.row.name)} נוספה · קוד ${esc(r.row.code)}`);
+        await loadTeam();
+        META = await api('/api/tm/meta'); fillSelects();
+    } catch (e) { alert(e.message); }
+}
+
 /* ---------- ניהול: הודעות ומשימות ---------- */
 async function loadMsgs() {
     const r = await api('/api/tm/messages');
@@ -1101,6 +1191,21 @@ async function saveDonate() {
     } catch (e) { alert(e.message); }
 }
 
+// כניסה בקישור אישי: telemarketing.html#k=...  (בסימן # כדי שהקישור לא יישמר ביומני שרתים)
+async function linkLogin() {
+    const m = location.hash.match(/^#k=([\w-]{16,})/);
+    if (!m) return false;
+    history.replaceState(null, '', location.pathname);
+    try {
+        const res = await fetch('/t/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: m[1] }) });
+        const u = await res.json();
+        if (!res.ok) throw new Error(u.error || 'הקישור לא תקין');
+        USER = u;
+        localStorage.setItem('gemach_user', JSON.stringify(u));
+        return true;
+    } catch (e) { $('#login-error').textContent = e.message; return false; }
+}
+
 wire();
 initLogin();
-if (USER) start();
+linkLogin().then((ok) => { if (ok || USER) start(); });

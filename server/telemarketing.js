@@ -4,7 +4,7 @@
 import express from 'express';
 import { randomBytes } from 'node:crypto';
 import { read, utils, write } from 'xlsx';
-import { db, audit, hasFeature, getSetting, setSetting } from './db.js';
+import { db, audit, hasFeature, featuresFor, getSetting, setSetting } from './db.js';
 import { sendMailTo, mailReady, mailProvider, mailFrom } from './integrations.js';
 
 db.exec(`
@@ -140,6 +140,29 @@ db.exec(`CREATE TABLE IF NOT EXISTS tm_prefs (
   email TEXT,
   remind INTEGER NOT NULL DEFAULT 1
 )`);
+
+for (const sql of ['ALTER TABLE tm_prefs ADD COLUMN login_token TEXT', 'ALTER TABLE tm_prefs ADD COLUMN perms TEXT']) {
+  try { db.exec(sql); } catch { /* קיים */ }
+}
+
+// מה טלפנית רואה. המנהלת קובעת לכל אחת בלשונית "צוות"; מנהלות רואות תמיד הכל.
+export const TM_PERMS = [
+  ['mail', '✉️ שליחת מייל'], ['whatsapp', '💬 וואטסאפ'], ['donate', '💳 תרומה באשראי'], ['edit', '✏️ עריכת פרטי ליד'],
+  ['history', '🕓 היסטוריית שיחות'], ['board', '🎯 יעדים ולוח התקדמות'], ['search', '🔍 חיפוש ברשימה'], ['due', '⏰ "לחזור עד היום"'],
+];
+const TEAM_ROLE = 'טלפנית';
+function permDefaults() {
+  const d = Object.fromEntries(TM_PERMS.map(([k]) => [k, true]));
+  try { Object.assign(d, JSON.parse(getSetting('tm_perm_defaults') || '{}')); } catch { /* ברירת מחדל */ }
+  return d;
+}
+function permsFor(user) {
+  if (!user) return permDefaults();
+  if (hasFeature(user.role, 'telemarketing_manage')) return Object.fromEntries(TM_PERMS.map(([k]) => [k, true]));
+  const p = { ...permDefaults() };
+  try { Object.assign(p, JSON.parse(db.prepare('SELECT perms FROM tm_prefs WHERE user_id = ?').get(user.id)?.perms || '{}')); } catch { /* */ }
+  return p;
+}
 
 // זריעה ראשונית — רק אם הטבלה ריקה, כדי שעריכות שלה לא יידרסו
 if (db.prepare('SELECT COUNT(*) c FROM tm_groups').get().c === 0) {
@@ -369,6 +392,15 @@ function boardFor(userId) {
 const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 export function tmPublicRouter() {
   const r = express.Router();
+  // כניסה בקישור אישי שהמנהלת שלחה לטלפנית — בלי להקליד קוד. קישור חדש מבטל את הקודם.
+  r.post('/login', express.json(), (req, res) => {
+    const token = String(req.body?.token || '');
+    if (token.length < 16) return res.status(401).json({ error: 'הקישור לא תקין' });
+    const user = db.prepare(`SELECT u.* FROM tm_prefs p JOIN users u ON u.id = p.user_id WHERE p.login_token = ? AND u.active = 1`).get(token);
+    if (!user) return res.status(401).json({ error: 'הקישור כבר לא פעיל. אפשר לבקש קישור חדש מהמנהלת, או להיכנס עם הקוד.' });
+    audit(user.name, 'login.link', 'users', user.id);
+    res.json({ id: user.id, name: user.name, role: user.role, features: featuresFor(user.role) });
+  });
   const byToken = db.prepare('SELECT k.*, l.name, l.phone, l.phone_norm, l.email AS lead_email FROM tm_links k JOIN tm_leads l ON l.id = k.lead_id WHERE k.token = ?');
   const markOpen = (k) => {
     db.prepare(`UPDATE tm_links SET opened_at = COALESCE(opened_at, datetime('now','localtime')), open_count = open_count + 1 WHERE id = ?`).run(k.id);
@@ -437,6 +469,7 @@ export function telemarketingRouter({ mustLogin, events }) {
       fields: TM_FIELDS.map(({ key, label }) => ({ key, label })),
       script: readScript(),
       donateUrl: donateSettings().url,
+      perms: permsFor(req.user),
       mailTpl: (({ subject, body }) => ({ subject, body }))(donateSettings()),
       brand,
     });
@@ -519,6 +552,8 @@ export function telemarketingRouter({ mustLogin, events }) {
     if (!lead) return;
     const b = req.body || {};
     const upd = {};
+    if (!permsFor(req.user).edit && ['name', 'phone', 'phone2', 'email', 'city', 'address', 'notes', 'group_id'].some((k) => b[k] !== undefined))
+      return res.status(403).json({ error: 'אין לך הרשאה לערוך פרטי ליד' });
     for (const k of ['name', 'phone', 'phone2', 'email', 'city', 'address', 'notes']) {
       if (b[k] !== undefined) upd[k] = clean(b[k], k === 'notes' ? 4000 : 300);
     }
@@ -1034,6 +1069,75 @@ export function telemarketingRouter({ mustLogin, events }) {
   });
 
 
+  // ================= צוות: טלפניות, קודים, קישורי כניסה והרשאות =================
+  const isTeamUser = (u) => u && u.role === TEAM_ROLE;
+  const teamRow = (u) => {
+    const p = db.prepare('SELECT login_token, perms FROM tm_prefs WHERE user_id = ?').get(u.id) || {};
+    return { id: u.id, name: u.name, code: u.code, active: !!u.active, perms: permsFor(u),
+      link: p.login_token ? `/telemarketing.html#k=${p.login_token}` : '' };
+  };
+  router.get('/team', mustLogin, mustTmManage, (req, res) => {
+    const users = db.prepare('SELECT * FROM users WHERE role = ? ORDER BY active DESC, name').all(TEAM_ROLE);
+    // לטלפניות ותיקות עוד אין קישור — נוצר להן אחד בפעם הראשונה שהמסך נפתח
+    const giveLink = db.prepare(`INSERT INTO tm_prefs(user_id, login_token) VALUES (?,?)
+      ON CONFLICT(user_id) DO UPDATE SET login_token = COALESCE(tm_prefs.login_token, excluded.login_token)`);
+    for (const u of users) giveLink.run(u.id, randomBytes(18).toString('base64url'));
+    res.json({ rows: users.map(teamRow), defaults: permDefaults(), permList: TM_PERMS, site: siteUrl(req) });
+  });
+  router.post('/team', mustLogin, mustTmManage, (req, res) => {
+    const name = clean(req.body?.name, 80);
+    if (!name) return res.status(400).json({ error: 'צריך שם' });
+    let code = clean(req.body?.code, 12);
+    if (code && !/^\d{4,12}$/.test(code)) return res.status(400).json({ error: 'הקוד צריך להיות ספרות בלבד, 4 עד 12' });
+    if (code && db.prepare('SELECT 1 FROM users WHERE code = ?').get(code)) return res.status(409).json({ error: 'הקוד הזה כבר תפוס, בחרי אחר' });
+    if (!code) do { code = String(Math.floor(100000 + Math.random() * 900000)); } while (db.prepare('SELECT 1 FROM users WHERE code = ?').get(code));
+    const r = db.prepare('INSERT INTO users(name, role, code, active) VALUES (?,?,?,1)').run(name, TEAM_ROLE, code);
+    db.prepare(`INSERT INTO tm_prefs(user_id, login_token, perms) VALUES (?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET login_token = excluded.login_token, perms = excluded.perms`)
+      .run(r.lastInsertRowid, randomBytes(18).toString('base64url'), JSON.stringify(permDefaults()));
+    audit(req.user.name, 'tm.team.create', 'users', r.lastInsertRowid, null, { name, role: TEAM_ROLE });
+    res.json({ ok: true, row: teamRow(db.prepare('SELECT * FROM users WHERE id = ?').get(r.lastInsertRowid)) });
+  });
+  router.patch('/team/:id', mustLogin, mustTmManage, (req, res) => {
+    const u = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(req.params.id));
+    if (!isTeamUser(u)) return res.status(404).json({ error: 'אפשר לנהל כאן רק טלפניות' });
+    const b = req.body || {};
+    if (b.name !== undefined) {
+      const name = clean(b.name, 80);
+      if (!name) return res.status(400).json({ error: 'צריך שם' });
+      db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, u.id);
+    }
+    if (b.code !== undefined) {
+      const code = clean(b.code, 12);
+      if (!code || !/^\d{4,12}$/.test(code)) return res.status(400).json({ error: 'הקוד צריך להיות ספרות בלבד, 4 עד 12' });
+      if (db.prepare('SELECT 1 FROM users WHERE code = ? AND id != ?').get(code, u.id)) return res.status(409).json({ error: 'הקוד הזה כבר תפוס' });
+      db.prepare('UPDATE users SET code = ? WHERE id = ?').run(code, u.id);
+    }
+    if (b.active !== undefined) db.prepare('UPDATE users SET active = ? WHERE id = ?').run(b.active ? 1 : 0, u.id);
+    if (b.perms !== undefined) {
+      const cur = permsFor(u);
+      for (const [k] of TM_PERMS) if (b.perms[k] !== undefined) cur[k] = !!b.perms[k];
+      db.prepare(`INSERT INTO tm_prefs(user_id, perms) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET perms = excluded.perms`).run(u.id, JSON.stringify(cur));
+    }
+    if (b.new_link) db.prepare(`INSERT INTO tm_prefs(user_id, login_token) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET login_token = excluded.login_token`)
+      .run(u.id, randomBytes(18).toString('base64url'));
+    audit(req.user.name, 'tm.team.update', 'users', u.id, { name: u.name, active: u.active }, { ...b, code: b.code ? '***' : undefined });
+    res.json({ ok: true, row: teamRow(db.prepare('SELECT * FROM users WHERE id = ?').get(u.id)) });
+  });
+  // ברירת המחדל לטלפניות חדשות; apply_all = גם להחיל עכשיו על כל הטלפניות
+  router.put('/team-defaults', mustLogin, mustTmManage, (req, res) => {
+    const d = permDefaults();
+    for (const [k] of TM_PERMS) if (req.body?.perms?.[k] !== undefined) d[k] = !!req.body.perms[k];
+    setSetting('tm_perm_defaults', JSON.stringify(d));
+    if (req.body?.apply_all) {
+      const ids = db.prepare('SELECT id FROM users WHERE role = ?').all(TEAM_ROLE).map((x) => x.id);
+      const up = db.prepare(`INSERT INTO tm_prefs(user_id, perms) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET perms = excluded.perms`);
+      for (const id of ids) up.run(id, JSON.stringify(d));
+    }
+    audit(req.user.name, 'tm.team.defaults', 'settings', 'tm_perm_defaults', null, { d, apply_all: !!req.body?.apply_all });
+    res.json({ ok: true, defaults: d });
+  });
+
   // ================= תרומה באשראי, קישור במייל, הודעות מהמנהלת, לוח התקדמות =================
 
   // הגדרות התרומה: קישור חיצוני של חברת הסליקה + נוסח המייל לתורם
@@ -1053,6 +1157,7 @@ export function telemarketingRouter({ mustLogin, events }) {
 
   // הטלפנית לחצה "תרומה באשראי" — נרשם ביומן, הקישור עצמו נפתח אצלה בחלונית
   router.post('/leads/:id/donate-opened', mustLogin, (req, res) => {
+    if (!permsFor(req.user).donate) return res.status(403).json({ error: 'אין לך הרשאה לתרומה באשראי' });
     const lead = loadLead(req, res);
     if (!lead) return;
     logLead(req.user, lead, 'פתיחת חלון תרומה', 'נפתח חלון התשלום של חברת הסליקה');
@@ -1061,6 +1166,7 @@ export function telemarketingRouter({ mustLogin, events }) {
 
   // שליחת קישור תרומה לתורם במייל, עם קישור אישי שמראה אם פתח ואם לחץ
   router.post('/leads/:id/send-link', mustLogin, async (req, res) => {
+    if (!permsFor(req.user).mail) return res.status(403).json({ error: 'אין לך הרשאה לשלוח מייל' });
     const lead = loadLead(req, res);
     if (!lead) return;
     const ds = { ...donateSettings() };
