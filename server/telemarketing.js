@@ -1073,7 +1073,12 @@ export function telemarketingRouter({ mustLogin, events }) {
     const linkEvents = db.prepare(`SELECT k.id, k.lead_id, l.name, k.opened_at, k.clicked_at, k.seen_open, k.seen_click FROM tm_links k
       JOIN tm_leads l ON l.id = k.lead_id
       WHERE k.user_id = ? AND ((k.opened_at IS NOT NULL AND k.seen_open = 0) OR (k.clicked_at IS NOT NULL AND k.seen_click = 0))`).all(me);
-    res.json({ board: boardFor(me), messages, tasks, linkEvents });
+    // חזרות שהגיע זמנן (ב-12 השעות האחרונות) — קופצות אצלה בהבהוב
+    const due = db.prepare(`SELECT l.id, l.name, l.phone, l.next_call_at FROM tm_leads l LEFT JOIN tm_statuses s ON s.id = l.status_id
+      WHERE l.assigned_user_id = ? AND COALESCE(s.is_closed,0) = 0 AND l.next_call_at IS NOT NULL
+        AND l.next_call_at <= strftime('%Y-%m-%d %H:%M','now','localtime') AND l.next_call_at >= strftime('%Y-%m-%d %H:%M','now','localtime','-12 hours')
+      ORDER BY l.next_call_at LIMIT 10`).all(me);
+    res.json({ board: boardFor(me), messages, tasks, linkEvents, due });
   });
   router.post('/pulse/seen-links', mustLogin, (req, res) => {
     const ids = (req.body?.ids || []).map(Number).filter(Boolean).slice(0, 200);

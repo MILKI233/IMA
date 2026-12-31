@@ -212,6 +212,9 @@ function openDonate() {
     setTimeout(() => $('#cfPurchase').classList.remove('flash'), 2500);
 }
 // "מה קרה בשיחה" — כפתור גדול לכל מצב. מצבים שלא צריכים שום פרט נוסף נשמרים בלחיצה אחת
+const isNoAnswer = (st) => /לא ענ|אין מענה|תפוס/.test(st.name);
+const inMinutes = (m) => { const d = new Date(Date.now() + m * 60000); const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 const isQuick = (st) => !st.is_purchase && (st.is_closed || /לא ענ|אין מענה|תפוס/.test(st.name));
 const isFirstStatus = (st) => st.id === META.statuses.filter((x) => x.active).sort((a, b) => a.sort - b.sort || a.id - b.id)[0]?.id;
 function renderOutcomes() {
@@ -433,12 +436,13 @@ async function saveCall(opts = {}) {
         const r = await api(`/api/tm/leads/${lead.id}/calls`, {
             method: 'POST',
             body: { spoke_with: who, summary: $('#cfSummary').value, status_id: st.id, outcome: true,
-                next_call_at: st.is_closed || st.is_purchase ? '' : $('#cfNext').value,
+                // לא ענתה — חוזרות אליה בעוד שעה, ואז קופצת תזכורת
+                next_call_at: st.is_closed || st.is_purchase ? '' : (opts.quick && isNoAnswer(st) ? inMinutes(60) : $('#cfNext').value),
                 amount: $('#cfAmount').value, tickets: $('#cfTickets').value },
         });
         pulse();
         // נשמר — הכרטיס נסגר, והודעה קטנה מאפשרת לבטל אם לחצו בטעות
-        toast(`✔ <b>${esc(lead.name || lead.phone || '')}</b>: ${esc(st.name)}`, [{ label: 'ביטול', run: async () => {
+        toast(`✔ <b>${esc(lead.name || lead.phone || '')}</b>: ${esc(st.name)}${opts.quick && isNoAnswer(st) ? ' · תזכורת בעוד שעה ⏰' : ''}`, [{ label: 'ביטול', run: async () => {
             try { await api('/api/tm/calls/' + r.call_id, { method: 'DELETE' }); loadLeads(); toast('בוטל'); } catch (e) { alert(e.message); }
         } }]);
         if (NEXT_MODE) { NEXT_SKIP.push(lead.id); loadLeads(); return goNext(); }
@@ -888,6 +892,7 @@ async function pulse() {
     try {
         const r = await api('/api/tm/pulse');
         renderBoard(r.board);
+        (r.due || []).forEach(dueAlert);
         TASKS = r.tasks;
         $('#inboxCount').textContent = r.tasks.length;
         $('#inboxBtn').classList.toggle('has', r.tasks.length > 0);
@@ -973,6 +978,36 @@ function linkToast(e) {
     $('#tmToasts').appendChild(t);
     setTimeout(() => t.remove(), 60000);
 }
+
+// תזכורת מהבהבת: "הגיע הזמן להתקשר שוב". כל מועד קופץ פעם אחת (נזכר גם אחרי רענון)
+const ALERTED = new Set(JSON.parse(localStorage.getItem('tm_alerted') || '[]'));
+let TITLE_BLINK = null;
+const ORIG_TITLE = document.title;
+function dueAlert(l) {
+    const key = `${l.id}@${l.next_call_at}`;
+    if (ALERTED.has(key)) return;
+    ALERTED.add(key);
+    localStorage.setItem('tm_alerted', JSON.stringify([...ALERTED].slice(-300)));
+    const t = document.createElement('div');
+    t.className = 'tm-toast tm-due';
+    t.innerHTML = `<span>⏰ הגיע הזמן להתקשר שוב ל<b>${esc(l.name || l.phone || 'ליד')}</b></span>
+        <button class="btn" data-a="open">לכרטיס</button><button class="btn secondary" data-a="snooze">עוד שעה</button><button class="x">✕</button>`;
+    const close = () => { t.remove(); if (!document.querySelector('.tm-due')) stopBlink(); };
+    t.querySelector('[data-a=open]').onclick = () => { close(); openLead(l.id); };
+    t.querySelector('[data-a=snooze]').onclick = async () => {
+        close();
+        try { await api('/api/tm/leads/' + l.id, { method: 'PATCH', body: { next_call_at: inMinutes(60) } }); loadLeads(); } catch (e) { alert(e.message); }
+    };
+    t.querySelector('.x').onclick = close;
+    $('#tmToasts').appendChild(t);
+    startBlink();
+}
+function startBlink() {
+    if (TITLE_BLINK) return;
+    let on = false;
+    TITLE_BLINK = setInterval(() => { on = !on; document.title = on ? '⏰ להתקשר!' : ORIG_TITLE; }, 1000);
+}
+function stopBlink() { if (!TITLE_BLINK) return; clearInterval(TITLE_BLINK); TITLE_BLINK = null; document.title = ORIG_TITLE; }
 
 /* ---------- ניהול: הודעות ומשימות ---------- */
 async function loadMsgs() {

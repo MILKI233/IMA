@@ -177,7 +177,7 @@ body.has-board { padding-bottom: 64px; }
 .tm-msg .who { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: .85rem; align-items: center; }
 .tm-msg .who .ok { color: #1f7a4a; }
 .tm-msg .who .no { color: #b4561c; }
-.tm-toasts { position: fixed; top: 16px; inset-inline-start: 16px; z-index: 170; display: flex; flex-direction: column; gap: 8px; max-width: 380px; }
+.tm-toasts { position: fixed; top: 16px; inset-inline-start: 16px; z-index: 170; display: flex; flex-direction: column; gap: 8px; max-width: min(480px, calc(100vw - 32px)); }
 .tm-toast { background: #fff; border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.22); padding: 10px 12px; display: flex; gap: 8px;
     align-items: center; border-inline-start: 4px solid #2e8b57; animation: tmIn .3s ease; }
 .tm-toast span { flex: 1; font-size: .92rem; }
@@ -213,3 +213,5 @@ body.not-mgr main.c-main { padding-top: 18px; }
 .tm-outcomes button:hover { background: color-mix(in srgb, var(--st) 10%, #fff); }
 .tm-outcomes button.on { background: var(--st); color: #fff; }
 .tm-mailbox { background: #f6f8fb; border-radius: 14px; padding: 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 4px; }
+.tm-toast.tm-due { border-inline-start-color: #ec4899; animation: tmIn .3s ease, tmBlink 1s ease-in-out infinite; }
+@keyframes tmBlink { 50% { background: #ffe0ef; box-shadow: 0 0 0 4px rgba(236,72,153,.35), 0 10px 30px rgba(0,0,0,.22); } }
