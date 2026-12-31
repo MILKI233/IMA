@@ -808,9 +808,9 @@ export function telemarketingRouter({ mustLogin, events }) {
   });
 
   // סיכום לפי טלפנית — כמה לידים, כמה שיחות, כמה נסגרו
-  router.get('/summary', mustLogin, mustTmManage, (req, res) => {
+  const summaryRows = () => {
     const tIds = new Set(telephonists().map((u) => u.id));
-    const rows = db.prepare(`SELECT u.id, u.name,
+    return db.prepare(`SELECT u.id, u.name,
         (SELECT COUNT(*) FROM tm_leads l WHERE l.assigned_user_id = u.id) AS leads,
         (SELECT COUNT(*) FROM tm_leads l LEFT JOIN tm_statuses s ON s.id = l.status_id
            WHERE l.assigned_user_id = u.id AND l.call_count = 0) AS untouched,
@@ -824,6 +824,21 @@ export function telemarketingRouter({ mustLogin, events }) {
         p.email, COALESCE(p.remind, 1) AS remind
       FROM users u LEFT JOIN tm_prefs p ON p.user_id = u.id WHERE u.active = 1 ORDER BY u.name`).all()
       .filter((r) => r.leads || r.calls || tIds.has(r.id));
+  };
+  router.get('/summary.xlsx', mustLogin, mustTmManage, (req, res) => {
+    const rows = summaryRows();
+    const data = rows.map((r) => ({
+      'טלפנית': r.name, 'לידים אצלה': r.leads, 'עוד לא דיברה איתם': r.untouched, 'שיחות': r.calls, 'שיחות היום': r.calls_today,
+      'לידים שנסגרו': r.closed, 'תרמו': r.buyers, 'סכום (₪)': Math.round(r.amount), 'כרטיסים': r.tickets,
+    }));
+    if (data.length) {
+      const sum = (k) => data.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+      data.push({ 'טלפנית': 'סה"כ', ...Object.fromEntries(Object.keys(data[0]).slice(1).map((k) => [k, sum(k)])) });
+    }
+    sendXlsx(res, 'סיכום לפי טלפנית', data, 'סיכום לפי טלפנית');
+  });
+  router.get('/summary', mustLogin, mustTmManage, (req, res) => {
+    const rows = summaryRows();
     const byStatus = db.prepare(`SELECT s.id, s.name, s.color, COUNT(l.id) c FROM tm_statuses s
       LEFT JOIN tm_leads l ON l.status_id = s.id GROUP BY s.id ORDER BY s.sort, s.id`).all();
     const byGroup = db.prepare(`SELECT g.id, g.name, COUNT(l.id) c FROM tm_groups g

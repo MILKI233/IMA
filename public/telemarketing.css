@@ -196,3 +196,4 @@ body.not-mgr .tm-next-btn { font-size: 1.25rem; padding: 16px 34px; }
 body.not-mgr #tmNav { display: none; }
 body.not-mgr main.c-main { padding-top: 18px; }
 #inboxBtn { display: none; }
+.tm-head-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }

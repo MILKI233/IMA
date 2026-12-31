@@ -793,6 +793,7 @@ function wire() {
     $('#lmDonate').onclick = openDonate;
     $('#lmSendLink').onclick = sendDonateLink;
     $('#mSend').onclick = sendMsg;
+    $('#sumXlsx').onclick = () => downloadXlsx('/api/tm/summary.xlsx', 'סיכום לפי טלפנית.xlsx');
     $('#dsSave').onclick = saveDonate;
     $('#inboxBtn').onclick = openTasks;
     $('#taskClose').onclick = () => $('#taskModal').classList.add('hidden');
