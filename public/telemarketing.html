@@ -33,12 +33,15 @@
 <nav class="c-nav" id="tmNav">
     <button data-tab="leads" class="active">הלידים</button>
     <button data-tab="dist" class="mgr-only">חלוקת לידים</button>
-    <button data-tab="import" class="mgr-only">ייבוא אקסל</button>
-    <button data-tab="summary" class="mgr-only">סיכום ותזכורות</button>
-    <button data-tab="msgs" class="mgr-only">הודעות ומשימות</button>
-    <button data-tab="donate" class="mgr-only">תרומה ויעדים</button>
-    <button data-tab="history" class="mgr-only">יומן שינויים</button>
-    <button data-tab="settings" class="mgr-only">קבוצות</button>
+    <button data-tab="msgs" class="mgr-only">הודעות</button>
+    <button data-tab="summary" class="mgr-only">סיכום</button>
+    <button data-tab="import" data-group="more" class="mgr-only">⚙ עוד</button>
+</nav>
+<nav class="tm-subnav mgr-only hidden" id="tmSubNav">
+    <button data-tab="import">ייבוא אקסל</button>
+    <button data-tab="donate">תרומה ויעדים</button>
+    <button data-tab="settings">קבוצות</button>
+    <button data-tab="history">יומן שינויים</button>
 </nav>
 
 <main class="c-main">
@@ -48,19 +51,19 @@
     <div class="card">
         <div class="tm-next-row">
             <button class="tm-next-btn" id="nextBtn">▶ הליד הבא</button>
-            <span class="hint" id="nextHint">לוחצים ומקבלים את מי להתקשר עכשיו: קודם מי שהגיע זמן לחזור אליה, אחר כך לידים חדשים.</span>
+            <span class="hint" id="nextHint">המערכת בוחרת בשבילך למי להתקשר עכשיו</span>
         </div>
-        <div class="tm-status-chips" id="statusChips"></div>
+        <div class="tm-status-chips mgr-only" id="statusChips"></div>
         <div class="tm-filters">
             <input id="fQ" class="search-box" type="search" placeholder="🔍 חיפוש שם / טלפון / עיר">
-            <select id="fGroup"><option value="">כל הקבוצות</option></select>
+            <select id="fGroup" class="mgr-only"><option value="">כל הקבוצות</option></select>
             <select id="fAssigned" class="mgr-only"><option value="">כל הטלפניות</option><option value="none">— לא משויכים —</option></select>
-            <label class="tm-check"><input type="checkbox" id="fOpen" checked> רק פתוחים</label>
+            <label class="tm-check mgr-only"><input type="checkbox" id="fOpen" checked> רק פתוחים</label>
             <label class="tm-check"><input type="checkbox" id="fDue"> לחזור עד היום</label>
             <span class="tm-spacer"></span>
             <button class="btn secondary mgr-only" id="addLeadBtn">➕ ליד חדש</button>
-            <button class="btn secondary" id="exportBtn">⬇ אקסל</button>
-            <button class="btn secondary" id="pdfBtn">⬇ PDF</button>
+            <button class="btn secondary mgr-only" id="exportBtn">⬇ אקסל</button>
+            <button class="btn secondary mgr-only" id="pdfBtn">⬇ PDF</button>
         </div>
         <div class="tm-bulk mgr-only hidden" id="bulkBar">
             <b id="bulkCount"></b>
@@ -74,8 +77,8 @@
             <table class="tm-table">
                 <thead><tr>
                     <th class="mgr-only"><input type="checkbox" id="selAll"></th>
-                    <th>שם</th><th>טלפון</th><th>קבוצה</th><th>סטטוס</th>
-                    <th class="mgr-only">טלפנית</th><th>שיחות</th><th>שיחה אחרונה</th><th>לחזור</th><th>עדכון אחרון</th>
+                    <th>שם</th><th>טלפון</th><th class="mgr-only">קבוצה</th><th>סטטוס</th>
+                    <th class="mgr-only">טלפנית</th><th class="mgr-only">שיחות</th><th class="mgr-only">שיחה אחרונה</th><th>לחזור</th><th class="mgr-only">עדכון אחרון</th>
                 </tr></thead>
                 <tbody id="leadRows"></tbody>
             </table>
@@ -88,7 +91,7 @@
 <section class="c-section" id="tab-import">
     <div class="card">
         <h2>ייבוא לידים מאקסל</h2>
-        <p class="hint">אפשר להעלות כל קובץ אקסל או CSV. אחרי ההעלאה בוחרים איזו עמודה היא השם, הטלפון וכו'. ליד שהטלפון שלו כבר קיים לא ייכפל — רק שדות ריקים בו יתמלאו. עמודות שלא שויכו נשמרות בכרטיס כ"פרטים נוספים".</p>
+        <p class="hint">מעלים קובץ, בוחרים איזו עמודה היא השם והטלפון, ולוחצים ייבוא. טלפון שכבר קיים לא ייכפל.</p>
         <input type="file" id="impFile" accept=".xlsx,.xls,.csv">
         <div id="impStep2" class="hidden">
             <p class="hint" id="impInfo"></p>
@@ -122,7 +125,7 @@
     </div>
     <div class="card">
         <h2>תזכורת בוקר במייל</h2>
-        <p class="hint">כל בוקר כל טלפנית מקבלת מייל עם רשימת מי שצריך לחזור אליהן היום וכמה לידים חדשים מחכים לה. טלפנית שאין לה מה לעשות באותו יום לא מקבלת מייל. את כתובת המייל של כל טלפנית ממלאים בטבלה למעלה.</p>
+        <p class="hint">כל טלפנית מקבלת בבוקר מייל עם מי לחזור אליה היום. את המייל שלה ממלאים בטבלה למעלה.</p>
         <div id="remMail" class="err-line"></div>
         <div class="row">
             <label class="tm-check"><input type="checkbox" id="remOn"> לשלוח כל בוקר</label>
@@ -137,7 +140,7 @@
 <section class="c-section" id="tab-msgs">
     <div class="card">
         <h2>הודעה או משימה חדשה</h2>
-        <p class="hint">מה שכותבים כאן קופץ מיד על המסך של הטלפניות, באמצע העבודה. הודעה נעלמת כשלוחצים "קראתי". משימה נשארת ברשימת "📋 משימות" עד שהטלפנית מסמנת שביצעה.</p>
+        <p class="hint">קופץ אצל הטלפניות על המסך. משימה נשארת אצלן עד שמסמנות "ביצעתי".</p>
         <div class="row">
             <label class="tm-check"><input type="radio" name="mKind" value="message" checked> 💬 הודעה</label>
             <label class="tm-check"><input type="radio" name="mKind" value="task"> 📋 משימה</label>
@@ -157,13 +160,12 @@
 <section class="c-section" id="tab-donate">
     <div class="card">
         <h2>קישור התרומה באשראי</h2>
-        <p class="hint">מדביקים כאן את קישור דף התשלום של חברת הסליקה. בכרטיס הליד הכפתור "💳 תרומה באשראי" פותח אותו בחלונית, ואת פרטי הכרטיס מקלידים רק שם, בדף המאובטח של חברת הסליקה. אצלנו לא נשמר שום פרט אשראי.<br>
-        אם דף התשלום יודע לקבל פרטים מהקישור, אפשר לכתוב בתוכו {שם}, {טלפון}, {מייל} או {מזהה}, והם יתמלאו לבד לפי הליד.</p>
+        <p class="hint">מדביקים את קישור דף התשלום. הכפתור "💳 תרומה באשראי" בכרטיס פותח אותו. פרטי אשראי לא נשמרים אצלנו.</p>
         <input id="dsUrl" class="tm-wide-input" dir="ltr" placeholder="https://...">
     </div>
     <div class="card">
         <h2>המייל שהתורם מקבל</h2>
-        <p class="hint">כשהטלפנית לוחצת "✉ שליחת קישור במייל", זה הנוסח שנשלח. {שם} מוחלף בשם התורם ו-{טלפנית} בשם הטלפנית. בכרטיס הליד רואים אם התורם פתח את המייל ואם לחץ על הקישור, והטלפנית מקבלת הודעה קופצת ברגע שזה קורה.</p>
+        <p class="hint">{שם} יוחלף בשם התורם. בכרטיס רואים אם פתח ואם לחץ.</p>
         <div id="dsMail" class="err-line"></div>
         <label class="tm-lbl">נושא</label><input id="dsSubject" class="tm-wide-input">
         <label class="tm-lbl">תוכן</label><textarea id="dsBody" rows="5" class="tm-textarea"></textarea>
@@ -171,7 +173,7 @@
     </div>
     <div class="card">
         <h2>יעדים ללוח ההתקדמות</h2>
-        <p class="hint">הלוח הקטן בתחתית המסך מראה לכל טלפנית כמה גייסו כולן יחד מול היעד, וכמה היא עצמה גייסה היום מול היעד היומי. 0 = בלי יעד.</p>
+        <p class="hint">מופיע בפס התחתון אצל כל טלפנית. 0 = בלי יעד.</p>
         <div class="tm-goals">
             <label>יעד הקמפיין (₪) <input type="number" id="gTeamAmount" min="0" step="100"></label>
             <label>יעד הקמפיין (מספר תרומות) <input type="number" id="gTeamCount" min="0"></label>
@@ -186,13 +188,13 @@
 <section class="c-section" id="tab-dist">
     <div class="card">
         <h2>המאגר</h2>
-        <p class="hint">לידים פתוחים שעוד לא שויכו לאף טלפנית. כל ליד שייך תמיד לטלפנית אחת בלבד, ורק היא רואה אותו.</p>
+        <p class="hint">לידים שעוד לא שויכו לאף טלפנית.</p>
         <div class="tm-pool" id="dPool"></div>
         <label class="tm-check"><input type="checkbox" id="dFresh" checked> לחלק רק לידים שעוד לא דיברו איתם</label>
     </div>
     <div class="card">
         <h2>מי עובדת על מה</h2>
-        <p class="hint">בעמודה "כמה להוסיף" כותבים כמה לידים חדשים לתת לכל אחת, ובוחרים מאיזו קבוצה. אחר כך לוחצים "חלוקה".</p>
+        <p class="hint">כותבים כמה לידים לתת לכל אחת ומאיזו קבוצה, ולוחצים "חלוקה".</p>
         <div class="tm-table-wrap">
             <table class="tm-table tm-dist">
                 <thead><tr><th>טלפנית</th><th>אצלה עכשיו</th>
@@ -216,7 +218,7 @@
 <section class="c-section" id="tab-history">
     <div class="card">
         <h2>יומן שינויים</h2>
-        <p class="hint">כל שינוי בליד נרשם על שם מי שעשתה אותו: עדכון פרטים, תיעוד שיחה, שינוי סטטוס, שיוך, ייבוא ומחיקה.</p>
+        <p class="hint">כל שינוי נרשם על שם מי שעשתה אותו.</p>
         <div class="tm-filters">
             <input id="hQ" class="search-box" type="search" placeholder="🔍 חיפוש שם ליד / תוכן">
             <select id="hUser"><option value="">כל מי שעשתה שינוי</option></select>
@@ -242,13 +244,13 @@
 <section class="c-section" id="tab-settings">
     <div class="card">
         <h2>קבוצות</h2>
-        <p class="hint">הקבוצות שאפשר לשייך אליהן ליד. קבוצה מוסתרת לא תופיע בבחירה, אבל לידים שכבר שויכו אליה נשארים.</p>
+        
         <div id="groupList" class="tm-list"></div>
         <div class="row"><input id="newGroup" placeholder="שם קבוצה חדשה"><button class="btn" id="addGroupBtn">הוספה</button></div>
     </div>
     <div class="card">
         <h2>סטטוסים של ליד</h2>
-        <p class="hint">"סגור" = הטיפול בליד הסתיים (רכשה / לא מעוניינת). לידים סגורים יורדים לתחתית הרשימה ולא מופיעים ב"רק פתוחים". "רכישה" = כשבוחרים אותו בשיחה הטלפנית רושמת סכום וכרטיסים. הסטטוס הראשון ברשימה ניתן לכל ליד חדש.</p>
+        <p class="hint">"סגור" = סיימנו עם הליד. "רכישה" = צריך לרשום סכום.</p>
         <div id="statusList" class="tm-list"></div>
         <div class="row"><input id="newStatus" placeholder="שם סטטוס חדש"><input type="color" id="newStatusColor" value="#2f79cf"><label class="tm-check"><input type="checkbox" id="newStatusClosed"> סגור</label><label class="tm-check"><input type="checkbox" id="newStatusPurchase"> רכישה</label><button class="btn" id="addStatusBtn">הוספה</button></div>
     </div>
@@ -280,12 +282,12 @@
         <div class="tm-callform">
             <div class="tm-lbl">עם מי דיברת?</div>
             <div class="tm-chips" id="cfWho"></div>
-            <input id="cfWhoOther" placeholder="או כתבי: למשל 'אחותה, רחל'">
-            <div class="tm-lbl">מה נאמר בשיחה?</div>
-            <textarea id="cfSummary" rows="2" placeholder="מה היא אמרה, מה סוכם, מה לזכור לפעם הבאה"></textarea>
+            <input id="cfWhoOther" class="hidden">
+            <div class="tm-lbl">מה נאמר?</div>
+            <textarea id="cfSummary" rows="2" placeholder="מה סוכם?"></textarea>
             <div class="tm-callform-row">
-                <label>סטטוס אחרי השיחה <select id="cfStatus"></select></label>
-                <label>לחזור אליה <input type="datetime-local" id="cfNext"></label>
+                <label>סטטוס <select id="cfStatus"></select></label>
+                <label>מתי לחזור <input type="datetime-local" id="cfNext"></label>
                 <span class="tm-quick" id="cfQuick"></span>
             </div>
             <div class="tm-callform-row tm-purchase hidden" id="cfPurchase">
@@ -293,9 +295,9 @@
                 <label>כמה כרטיסים <input type="number" id="cfTickets" min="0" step="1" inputmode="numeric"></label>
             </div>
             <div class="tm-donate-row">
-                <span class="tm-lbl">התורם רוצה לתרום?</span>
+                <span class="tm-lbl">רוצה לתרום?</span>
                 <button type="button" class="tm-donate-btn" id="lmDonate">💳 תרומה באשראי</button>
-                <button type="button" class="btn secondary" id="lmSendLink">✉ שליחת קישור במייל</button>
+                <button type="button" class="btn secondary" id="lmSendLink">✉ קישור במייל</button>
             </div>
             <div class="tm-links" id="lmLinks"></div>
             <button class="btn" id="cfSave">שמירת השיחה</button>
@@ -305,7 +307,7 @@
         <div class="modal-section-head">היסטוריית שיחות</div>
         <div id="lmCalls" class="tm-calls"></div>
         <button type="button" class="tm-link hidden" id="lmMoreCalls"></button>
-        <details class="tm-histbox" id="lmHistBox">
+        <details class="tm-histbox mgr-only" id="lmHistBox">
             <summary>🕓 היסטוריית שינויים בליד (<span id="lmHistCount">0</span>)</summary>
             <div id="lmHist" class="tm-hist-list"></div>
         </details>

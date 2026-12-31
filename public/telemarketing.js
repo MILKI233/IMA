@@ -134,13 +134,13 @@ function renderLeads() {
             <td class="mgr-only"><input type="checkbox" class="sel" ${SELECTED.has(l.id) ? 'checked' : ''}></td>
             <td class="nm">${esc(l.name || '—')}${l.city ? `<div class="hint">${esc(l.city)}</div>` : ''}</td>
             <td>${l.phone ? `<a class="tel" href="tel:${esc(l.phone_norm || l.phone)}">${esc(l.phone)}</a>` : ''}</td>
-            <td>${esc(l.group_name || '')}</td>
+            <td class="mgr-only">${esc(l.group_name || '')}</td>
             <td>${l.status_name ? `<span class="st-pill" style="background:${esc(l.status_color)}">${esc(l.status_name)}</span>` : ''}</td>
             <td class="mgr-only">${esc(l.assigned_name || '—')}</td>
-            <td>${l.call_count || ''}</td>
-            <td>${fmt(l.last_call_at)}</td>
+            <td class="mgr-only">${l.call_count || ''}</td>
+            <td class="mgr-only">${fmt(l.last_call_at)}</td>
             <td>${due ? '⏰ ' : ''}${fmt(l.next_call_at)}</td>
-            <td class="upd-by">${l.updated_by_name ? `${esc(l.updated_by_name)}<span class="hint">${fmt(l.updated_at)}</span>` : ''}</td>
+            <td class="upd-by mgr-only">${l.updated_by_name ? `${esc(l.updated_by_name)}<span class="hint">${fmt(l.updated_at)}</span>` : ''}</td>
         </tr>`;
     }).join('');
     const empty = $('#leadsEmpty');
@@ -722,8 +722,12 @@ function historyPdf() {
 }
 
 function wire() {
-    document.querySelectorAll('#tmNav button').forEach((b) => b.onclick = () => {
-        document.querySelectorAll('#tmNav button').forEach((x) => x.classList.toggle('active', x === b));
+    const MORE = ['import', 'donate', 'settings', 'history'];
+    document.querySelectorAll('#tmNav button, #tmSubNav button').forEach((b) => b.onclick = () => {
+        const inMore = MORE.includes(b.dataset.tab);
+        document.querySelectorAll('#tmNav button').forEach((x) => x.classList.toggle('active', inMore ? x.dataset.group === 'more' : x === b));
+        document.querySelectorAll('#tmSubNav button').forEach((x) => x.classList.toggle('active', x.dataset.tab === b.dataset.tab));
+        $('#tmSubNav').classList.toggle('hidden', !inMore);
         document.querySelectorAll('.c-section').forEach((s) => s.classList.toggle('active', s.id === 'tab-' + b.dataset.tab));
         if (b.dataset.tab === 'import') loadImports();
         if (b.dataset.tab === 'summary') loadSummary();
@@ -836,7 +840,7 @@ async function pulse() {
         TASKS = r.tasks;
         $('#inboxCount').textContent = r.tasks.length;
         $('#inboxBtn').classList.toggle('has', r.tasks.length > 0);
-        $('#inboxBtn').style.display = META.canManage && !r.tasks.length ? 'none' : '';
+        $('#inboxBtn').style.display = r.tasks.length ? '' : 'none';
         const fresh = r.messages.filter((m) => !SHOWN_MSGS.has(m.id));
         if (fresh.length) showMessages(r.messages);
         if (r.linkEvents.length) {
@@ -853,23 +857,19 @@ function renderBoard(b) {
     if (!b) return;
     const g = b.goals;
     const pct = (v, goal) => (goal ? Math.min(100, Math.round((v / goal) * 100)) : 0);
-    const cnt = (n) => (n === 1 ? 'תרומה אחת' : `${n} תרומות`);
-    // כולנו: לפי סכום אם יש יעד סכום, אחרת לפי מספר תרומות
-    const teamP = g.team_amount ? pct(b.team.amount, g.team_amount) : pct(b.team.count, g.team_count);
-    $('#tbTeamFill').style.width = teamP + '%';
-    $('#tbTeamTxt').innerHTML = `<b>${money(b.team.amount) || '₪0'}</b>${g.team_amount ? ` מתוך ${money(g.team_amount)}` : ''} · ${cnt(b.team.count)}${g.team_count ? ` מתוך ${g.team_count}` : ''}${g.team_amount || g.team_count ? ` · <b>${teamP}%</b>` : ''}`;
-    const meP = g.daily_amount ? pct(b.meToday.amount, g.daily_amount) : pct(b.meToday.count, g.daily_count);
-    $('#tbMeFill').style.width = meP + '%';
-    $('#tbMeTxt').innerHTML = `<b>${money(b.meToday.amount) || '₪0'}</b>${g.daily_amount ? ` מתוך ${money(g.daily_amount)}` : ''} · ${cnt(b.meToday.count)}${g.daily_count ? ` מתוך ${g.daily_count}` : ''} · ${b.callsToday} שיחות`;
-    let cheer = '';
-    const leftAmt = g.daily_amount - b.meToday.amount;
-    const leftCnt = g.daily_count - b.meToday.count;
-    if ((g.daily_amount && leftAmt <= 0) || (g.daily_count && leftCnt <= 0)) cheer = '🏆 הגעת ליעד היומי!';
-    else if (g.daily_count && leftCnt <= 2) cheer = `🔥 עוד ${leftCnt === 1 ? 'תרומה אחת' : leftCnt + ' תרומות'} ליעד!`;
-    else if (g.daily_amount && leftAmt <= g.daily_amount * 0.25) cheer = `🔥 עוד ${money(leftAmt)} ליעד!`;
-    else if (!b.callsToday) cheer = '☀️ בהצלחה! השיחה הראשונה היא הכי חשובה';
-    else if (b.meToday.count) cheer = '💪 כל הכבוד, ממשיכות!';
-    $('#tbCheer').textContent = cheer;
+    // מציגים מספר אחד בכל צד: סכום אם יש יעד סכום (או אין יעד בכלל), אחרת מספר תרומות
+    const part = (sum, goalAmt, goalCnt) => {
+        if (goalAmt || !goalCnt) return { p: pct(sum.amount, goalAmt), t: `<b>${money(sum.amount) || '₪0'}</b>${goalAmt ? ` מתוך ${money(goalAmt)}` : ''}` };
+        return { p: pct(sum.count, goalCnt), t: `<b>${sum.count}</b> מתוך ${goalCnt} תרומות` };
+    };
+    const team = part(b.team, g.team_amount, g.team_count);
+    const me = part(b.meToday, g.daily_amount, g.daily_count);
+    $('#tbTeamFill').style.width = team.p + '%';
+    $('#tbTeamTxt').innerHTML = team.t;
+    $('#tbMeFill').style.width = me.p + '%';
+    $('#tbMeTxt').innerHTML = me.t;
+    const goalHit = (g.daily_amount && b.meToday.amount >= g.daily_amount) || (g.daily_count && b.meToday.count >= g.daily_count);
+    $('#tbCheer').textContent = goalHit ? '🏆 הגעת ליעד!' : (b.meToday.count ? '💪 כל הכבוד!' : '');
     $('#tmBoard').classList.remove('hidden');
     document.body.classList.add('has-board');
 }

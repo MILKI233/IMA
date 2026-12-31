@@ -188,3 +188,11 @@ body.has-board { padding-bottom: 64px; }
 .tm-goals label { display: flex; flex-direction: column; gap: 4px; font-size: .88rem; color: #4a5a70; }
 .tm-goals input { padding: 8px 10px; border: 1px solid #d5dde7; border-radius: 10px; font: inherit; }
 @media (max-width: 700px) { .tm-inbox-btn { position: static; margin-top: 10px; } }
+nav.tm-subnav { display: flex; justify-content: center; gap: 8px; padding: 0 14px 12px; flex-wrap: wrap; margin-top: -6px; }
+nav.tm-subnav button { background: none; border: 1px solid #d5dde7; border-radius: 999px; padding: 6px 14px; font: inherit; font-size: .88rem; cursor: pointer; color: #34445a; }
+nav.tm-subnav button.active { background: #111; color: #fff; border-color: #111; }
+body.not-mgr .tm-filters { justify-content: flex-start; }
+body.not-mgr .tm-next-btn { font-size: 1.25rem; padding: 16px 34px; }
+body.not-mgr #tmNav { display: none; }
+body.not-mgr main.c-main { padding-top: 18px; }
+#inboxBtn { display: none; }
