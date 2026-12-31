@@ -11,7 +11,7 @@ let NEXT_SKIP = [];      // לידים שכבר עברו בסבב הזה (דיל
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const WHO = ['היא עצמה', 'הבעל', 'בן / בת', 'קרובת משפחה', 'לא ענו'];
+const WHO = ['היא עצמה', 'הבעל', 'בן / בת', 'קרובת משפחה'];
 
 async function api(path, opts = {}) {
     const res = await fetch(path, {
@@ -183,12 +183,7 @@ function renderFacts(lead, extraCount) {
         META.canManage ? `👤 ${esc(lead.assigned_name || 'לא משויך')}` : '',
         extraCount ? `➕ ${extraCount} פרטים מהאקסל` : '',
     ].filter(Boolean);
-    $('#lmFacts').innerHTML = bits.map((b) => `<span class="f">${b}</span>`).join('') +
-        `<button type="button" class="tm-link" id="lmEditBtn">${$('#lmEdit').classList.contains('hidden') ? '✏️ עריכת פרטים' : '▴ סגירת העריכה'}</button>`;
-    $('#lmEditBtn').onclick = () => {
-        $('#lmEdit').classList.toggle('hidden');
-        $('#lmEditBtn').textContent = $('#lmEdit').classList.contains('hidden') ? '✏️ עריכת פרטים' : '▴ סגירת העריכה';
-    };
+    $('#lmFacts').innerHTML = bits.map((b) => `<span class="f">${b}</span>`).join('');
 }
 function renderLinks(links) {
     $('#lmLinks').innerHTML = links.slice(0, 3).map((k) => `<div class="lk">
@@ -212,28 +207,73 @@ function openDonate() {
     if (!win) return alert('הדפדפן חסם את החלונית. צריך לאשר חלונות קופצים לאתר הזה ולנסות שוב.');
     api(`/api/tm/leads/${CURRENT.id}/donate-opened`, { method: 'POST', body: {} }).catch(() => {});
     const ps = purchaseStatus();
-    if (ps) { $('#cfStatus').value = ps.id; togglePurchase(); }
-    $('#cfErr').textContent = '';
+    if (ps) pickOutcome(ps.id);
     $('#cfPurchase').classList.add('flash');
     setTimeout(() => $('#cfPurchase').classList.remove('flash'), 2500);
-    $('#cfAmount').focus();
 }
-async function sendDonateLink() {
-    if (!META.donateUrl) return alert('עוד לא הוגדר קישור תרומה (בלשונית "תרומה ויעדים").');
+// "מה קרה בשיחה" — כפתור גדול לכל מצב. מצבים שלא צריכים שום פרט נוסף נשמרים בלחיצה אחת
+const isQuick = (st) => !st.is_purchase && (st.is_closed || /לא ענ|אין מענה|תפוס/.test(st.name));
+const isFirstStatus = (st) => st.id === META.statuses.filter((x) => x.active).sort((a, b) => a.sort - b.sort || a.id - b.id)[0]?.id;
+function renderOutcomes() {
+    const list = META.statuses.filter((st) => st.active && !isFirstStatus(st));
+    $('#cfOutcomes').innerHTML = list.map((st) => `<button type="button" data-id="${st.id}" style="--st:${esc(st.color)}">
+        ${esc(st.name)}</button>`).join('');
+    $('#cfOutcomes').querySelectorAll('button').forEach((b) => b.onclick = () => pickOutcome(Number(b.dataset.id)));
+}
+function pickOutcome(id) {
+    const st = statusById(id);
+    $('#cfStatus').value = id;
+    $('#cfErr').textContent = '';
+    $('#cfOutcomes').querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.id) === id));
+    if (isQuick(st)) { $('#cfMore').classList.add('hidden'); return saveCall({ quick: true }); }
+    $('#cfMore').classList.remove('hidden');
+    togglePurchase();
+    $('#cfWhen').classList.toggle('hidden', !!(st.is_closed || st.is_purchase));
+    if (!st.is_closed && !st.is_purchase && !$('#cfNext').value) $('#cfQuick button[data-d="1"]')?.click();
+    setTimeout(() => (st.is_purchase ? $('#cfAmount') : $('#cfSummary')).focus(), 30);
+}
+function renderActions(lead) {
+    const tel = String(lead.phone_norm || lead.phone || '').replace(/\D/g, '');
+    const wa = $('#actWa');
+    wa.style.display = tel ? '' : 'none';
+    wa.href = tel ? 'https://wa.me/972' + tel.replace(/^0/, '') : '#';
+    $('#actEdit').classList.toggle('on', !$('#lmEdit').classList.contains('hidden'));
+}
+function openMail() {
+    const box = $('#lmMail');
+    if (!box.classList.contains('hidden')) return box.classList.add('hidden');
     if (!MAIL_READY) return alert('המייל של המערכת לא מחובר, אז אי אפשר לשלוח.');
-    let email = CURRENT.email || '';
-    email = prompt('לאיזה מייל לשלוח את קישור התרומה?', email);
-    if (email === null) return;
-    const btn = $('#lmSendLink');
+    const fill = (t) => String(t || '').replaceAll('{שם}', CURRENT.name || '').replaceAll('{טלפנית}', META.me.name || '');
+    $('#mlTo').value = CURRENT.email || '';
+    $('#mlSubject').value = fill(META.mailTpl?.subject);
+    $('#mlBody').value = fill(META.mailTpl?.body);
+    $('#mlLink').checked = !!META.donateUrl;
+    $('#mlLink').disabled = !META.donateUrl;
+    $('#mlErr').textContent = '';
+    box.classList.remove('hidden');
+    ($('#mlTo').value ? $('#mlBody') : $('#mlTo')).focus();
+}
+async function sendMail() {
+    const btn = $('#mlSend');
     btn.disabled = true; btn.textContent = 'שולחת…';
     try {
-        const r = await api(`/api/tm/leads/${CURRENT.id}/send-link`, { method: 'POST', body: { email: email.trim() } });
-        CURRENT.email = email.trim();
+        const r = await api(`/api/tm/leads/${CURRENT.id}/send-link`, { method: 'POST',
+            body: { email: $('#mlTo').value.trim(), subject: $('#mlSubject').value, body: $('#mlBody').value, with_link: $('#mlLink').checked } });
+        CURRENT.email = $('#mlTo').value.trim();
         renderLinks(r.links);
-        btn.textContent = '✔ נשלח';
-        setTimeout(() => (btn.textContent = '✉ שליחת קישור במייל'), 2500);
-    } catch (e) { alert(e.message); btn.textContent = '✉ שליחת קישור במייל'; }
-    finally { btn.disabled = false; }
+        $('#lmMail').classList.add('hidden');
+        toast('✉ המייל נשלח');
+    } catch (e) { $('#mlErr').textContent = e.message; }
+    finally { btn.disabled = false; btn.textContent = 'שליחה'; }
+}
+function toast(html, actions = []) {
+    const t = document.createElement('div');
+    t.className = 'tm-toast';
+    t.innerHTML = `<span>${html}</span>${actions.map((a, i) => `<button class="btn secondary" data-i="${i}">${esc(a.label)}</button>`).join('')}<button class="x">✕</button>`;
+    actions.forEach((a, i) => (t.querySelector(`[data-i="${i}"]`).onclick = () => { t.remove(); a.run(); }));
+    t.querySelector('.x').onclick = () => t.remove();
+    $('#tmToasts').appendChild(t);
+    setTimeout(() => t.remove(), 8000);
 }
 
 async function openLead(id, opts = {}) {
@@ -254,7 +294,7 @@ async function openLead(id, opts = {}) {
         .filter(Boolean).join(' · ');
     $('#lmNextBar').classList.toggle('hidden', !NEXT_MODE);
     if (NEXT_MODE) $('#lmNextLeft').textContent = opts.left > 1 ? `מצב "הליד הבא" · עוד ${opts.left - 1} מחכים אחרי הליד הזה` : 'מצב "הליד הבא" · זה הליד האחרון שמחכה כרגע';
-    $('#cfSave').textContent = NEXT_MODE ? 'שמירה ומעבר לליד הבא ▶' : 'שמירת השיחה';
+    $('#cfSave').textContent = NEXT_MODE ? 'שמירה ומעבר לליד הבא ▶' : 'שמירה';
 
     const groups = META.groups.filter((g) => g.active || g.id === lead.group_id);
     const selGroup = `<select data-f="group_id"><option value="">— בלי קבוצה —</option>${groups.map((g) =>
@@ -291,15 +331,15 @@ async function openLead(id, opts = {}) {
         const on = !b.classList.contains('on');
         $('#cfWho').querySelectorAll('button').forEach((x) => x.classList.remove('on'));
         if (on) { b.classList.add('on'); $('#cfWhoOther').value = ''; }
-        if (on && b.textContent === 'לא ענו') {
-            const na = META.statuses.find((s) => s.active && s.name.includes('לא ענ'));
-            if (na) $('#cfStatus').value = na.id;
-        }
     });
     $('#cfWhoOther').value = '';
     $('#cfSummary').value = '';
-    $('#cfStatus').value = lead.status_id || '';
+    $('#cfStatus').value = '';
     $('#cfNext').value = toInput(lead.next_call_at);
+    $('#cfMore').classList.add('hidden');
+    $('#lmMail').classList.add('hidden');
+    renderOutcomes();
+    renderActions(lead);
     $('#cfErr').textContent = '';
     $('#cfAmount').value = '';
     $('#cfTickets').value = '';
@@ -342,7 +382,6 @@ async function openLead(id, opts = {}) {
         openLead(lead.id); loadLeads();
     });
     $('#leadModal').classList.remove('hidden');
-    setTimeout(() => $('#cfSummary').focus(), 50);
 }
 
 function fillScript(text, lead) {
@@ -385,19 +424,27 @@ async function goNext() {
     finally { btn.disabled = false; }
 }
 
-async function saveCall() {
+async function saveCall(opts = {}) {
     const who = $('#cfWhoOther').value.trim() || $('#cfWho .on')?.textContent || '';
+    const st = statusById(Number($('#cfStatus').value));
+    if (!st) { $('#cfErr').textContent = 'בוחרים קודם מה קרה בשיחה'; return; }
+    const lead = CURRENT;
     try {
-        await api(`/api/tm/leads/${CURRENT.id}/calls`, {
+        const r = await api(`/api/tm/leads/${lead.id}/calls`, {
             method: 'POST',
-            body: { spoke_with: who, summary: $('#cfSummary').value, status_id: $('#cfStatus').value, next_call_at: $('#cfNext').value,
+            body: { spoke_with: who, summary: $('#cfSummary').value, status_id: st.id, outcome: true,
+                next_call_at: st.is_closed || st.is_purchase ? '' : $('#cfNext').value,
                 amount: $('#cfAmount').value, tickets: $('#cfTickets').value },
         });
         pulse();
-        if (NEXT_MODE) { NEXT_SKIP.push(CURRENT.id); loadLeads(); return goNext(); }
-        await loadLeads();
-        openLead(CURRENT.id);
-    } catch (e) { $('#cfErr').textContent = e.message; }
+        // נשמר — הכרטיס נסגר, והודעה קטנה מאפשרת לבטל אם לחצו בטעות
+        toast(`✔ <b>${esc(lead.name || lead.phone || '')}</b>: ${esc(st.name)}`, [{ label: 'ביטול', run: async () => {
+            try { await api('/api/tm/calls/' + r.call_id, { method: 'DELETE' }); loadLeads(); toast('בוטל'); } catch (e) { alert(e.message); }
+        } }]);
+        if (NEXT_MODE) { NEXT_SKIP.push(lead.id); loadLeads(); return goNext(); }
+        $('#leadModal').classList.add('hidden');
+        loadLeads();
+    } catch (e) { $('#cfErr').textContent = e.message; $('#cfMore').classList.remove('hidden'); }
 }
 
 /* ---------- ייבוא ---------- */
@@ -786,12 +833,15 @@ function wire() {
     $('#lmClose').onclick = () => { NEXT_MODE = false; $('#leadModal').classList.add('hidden'); };
     $('#leadModal').onclick = (e) => { if (e.target.id === 'leadModal') $('#leadModal').classList.add('hidden'); };
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#leadModal').classList.add('hidden'); });
-    $('#cfSave').onclick = saveCall;
+    $('#cfSave').onclick = () => saveCall();
     $('#cfStatus').addEventListener('change', togglePurchase);
     $('#nextBtn').onclick = () => { NEXT_SKIP = []; goNext(); };
     $('#lmSkip').onclick = () => { NEXT_SKIP.push(CURRENT.id); goNext(); };
     $('#lmDonate').onclick = openDonate;
-    $('#lmSendLink').onclick = sendDonateLink;
+    $('#actMail').onclick = openMail;
+    $('#mlSend').onclick = sendMail;
+    $('#mlCancel').onclick = () => $('#lmMail').classList.add('hidden');
+    $('#actEdit').onclick = () => { $('#lmEdit').classList.toggle('hidden'); $('#actEdit').classList.toggle('on', !$('#lmEdit').classList.contains('hidden')); };
     $('#mSend').onclick = sendMsg;
     $('#sumXlsx').onclick = () => downloadXlsx('/api/tm/summary.xlsx', 'סיכום לפי טלפנית.xlsx');
     $('#dsSave').onclick = saveDonate;

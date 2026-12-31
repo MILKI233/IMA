@@ -163,6 +163,14 @@ if (!getSetting('tm_purchase_seeded')) {
   db.prepare(`UPDATE tm_statuses SET is_purchase = 1 WHERE name LIKE '%רכש%'`).run();
   setSetting('tm_purchase_seeded', '1');
 }
+// "רוצה לחשוב" — מצב שביקשה, פעם אחת בלבד (אפשר לשנות שם או להסתיר בלשונית קבוצות)
+if (!getSetting('tm_think_seeded')) {
+  if (!db.prepare(`SELECT 1 FROM tm_statuses WHERE name LIKE '%לחשוב%'`).get()) {
+    const after = db.prepare(`SELECT sort FROM tm_statuses WHERE name LIKE '%מתעניינ%'`).get()?.sort ?? 3;
+    db.prepare('INSERT INTO tm_statuses(name, color, sort, is_closed) VALUES (?,?,?,0)').run('רוצה לחשוב', '#d97706', after);
+  }
+  setSetting('tm_think_seeded', '1');
+}
 // תסריט שיחה — טיוטה ראשונה שהיא עורכת בלשונית "תסריט שיחה"
 if (!db.prepare(`SELECT 1 FROM settings WHERE key = 'tm_script_opening'`).get()) {
   setSetting('tm_script_opening', 'שלום, מדברת {טלפנית} מאמא במשמרת. אפשר לדבר עם {שם}?\n\nאנחנו עורכות מכירה סינית, וההכנסות הולכות ל...\nרציתי לספר לך על המתנות השנה ולשאול אם תרצי להשתתף.');
@@ -307,7 +315,7 @@ function fillDonate(url, lead, user) {
 function donorMailHtml(ds, lead, user, link, pixel) {
   const esc2 = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   return `<div style="font-size:16px;white-space:pre-wrap">${esc2(fillText(ds.body, lead, user))}</div>
-    <p style="margin:22px 0"><a href="${esc2(link)}" style="background:#111;color:#fff;padding:12px 28px;border-radius:999px;text-decoration:none;display:inline-block;font-size:16px">${esc2(ds.btn)}</a></p>
+    ${link ? `<p style="margin:22px 0"><a href="${esc2(link)}" style="background:#111;color:#fff;padding:12px 28px;border-radius:999px;text-decoration:none;display:inline-block;font-size:16px">${esc2(ds.btn)}</a></p>` : ''}
     <p style="color:#888;font-size:12px">אמא במשמרת${user?.name ? ' · ' + esc2(user.name) : ''}</p>
     <img src="${esc2(pixel)}" width="1" height="1" alt="" style="display:block;border:0">`;
 }
@@ -402,6 +410,7 @@ export function telemarketingRouter({ mustLogin, events }) {
       fields: TM_FIELDS.map(({ key, label }) => ({ key, label })),
       script: readScript(),
       donateUrl: donateSettings().url,
+      mailTpl: (({ subject, body }) => ({ subject, body }))(donateSettings()),
       brand,
     });
   });
@@ -543,7 +552,7 @@ export function telemarketingRouter({ mustLogin, events }) {
     const b = req.body || {};
     const summary = clean(b.summary, 4000);
     const statusAfter = b.status_id ? Number(b.status_id) : lead.status_id;
-    if (!summary && statusAfter === lead.status_id) return res.status(400).json({ error: 'יש לכתוב מה נאמר בשיחה או לעדכן סטטוס' });
+    if (!summary && statusAfter === lead.status_id && !b.outcome) return res.status(400).json({ error: 'יש לכתוב מה נאמר בשיחה או לעדכן סטטוס' });
     if (statusAfter && !db.prepare('SELECT 1 FROM tm_statuses WHERE id = ?').get(statusAfter))
       return res.status(400).json({ error: 'סטטוס לא קיים' });
     const next = normDT(b.next_call_at);
@@ -551,10 +560,11 @@ export function telemarketingRouter({ mustLogin, events }) {
     const tickets = Math.max(0, Math.round(Number(b.tickets) || 0)) || null;
     const isPurchase = statusAfter && db.prepare('SELECT is_purchase FROM tm_statuses WHERE id = ?').get(statusAfter)?.is_purchase;
     if (isPurchase && !amount && !tickets) return res.status(400).json({ error: 'רכישה — יש לרשום סכום או מספר כרטיסים' });
+    let callId;
     db.transaction(() => {
-      db.prepare(`INSERT INTO tm_calls(lead_id, user_id, user_name, spoke_with, summary, status_before, status_after, next_call_at, amount, tickets)
+      callId = db.prepare(`INSERT INTO tm_calls(lead_id, user_id, user_name, spoke_with, summary, status_before, status_after, next_call_at, amount, tickets)
         VALUES (?,?,?,?,?,?,?,?,?,?)`).run(lead.id, req.user.id, req.user.name, clean(b.spoke_with, 100), summary,
-        lead.status_id, statusAfter, next, amount, tickets);
+        lead.status_id, statusAfter, next, amount, tickets).lastInsertRowid;
       db.prepare(`UPDATE tm_leads SET status_id = ?, next_call_at = ?, last_call_at = datetime('now','localtime'),
         call_count = call_count + 1, purchase_amount = purchase_amount + ?, purchase_tickets = purchase_tickets + ?,
         updated_at = datetime('now','localtime') WHERE id = ?`).run(statusAfter, next, amount || 0, tickets || 0, lead.id);
@@ -571,14 +581,21 @@ export function telemarketingRouter({ mustLogin, events }) {
     audit(req.user.name, 'tm.call.add', 'tm_leads', lead.id, { status_id: lead.status_id },
       { status_id: statusAfter, spoke_with: b.spoke_with, next_call_at: next, amount, tickets });
     emit();
-    res.json({ ok: true });
+    res.json({ ok: true, call_id: callId });
   });
 
   router.delete('/calls/:id', mustLogin, (req, res) => {
     const c = db.prepare('SELECT * FROM tm_calls WHERE id = ?').get(req.params.id);
     if (!c) return res.status(404).json({ error: 'השיחה לא נמצאה' });
     if (!canManage(req) && c.user_id !== req.user.id) return res.status(403).json({ error: 'אפשר למחוק רק שיחה שתיעדת בעצמך' });
+    const latest = db.prepare('SELECT MAX(id) m FROM tm_calls WHERE lead_id = ?').get(c.lead_id).m === c.id;
     db.prepare('DELETE FROM tm_calls WHERE id = ?').run(c.id);
+    // ביטול השיחה האחרונה מחזיר את הליד למצב שלפניה (סטטוס, מועד חזרה, שיחה אחרונה)
+    if (latest) {
+      const prev = db.prepare('SELECT next_call_at, created_at FROM tm_calls WHERE lead_id = ? ORDER BY id DESC LIMIT 1').get(c.lead_id);
+      db.prepare('UPDATE tm_leads SET status_id = ?, next_call_at = ?, last_call_at = ? WHERE id = ?')
+        .run(c.status_before, prev?.next_call_at ?? null, prev?.created_at ?? null, c.lead_id);
+    }
     db.prepare(`UPDATE tm_leads SET call_count = MAX(call_count - 1, 0),
       purchase_amount = MAX(purchase_amount - ?, 0), purchase_tickets = MAX(purchase_tickets - ?, 0) WHERE id = ?`)
       .run(c.amount || 0, c.tickets || 0, c.lead_id);
@@ -1018,8 +1035,11 @@ export function telemarketingRouter({ mustLogin, events }) {
   router.post('/leads/:id/send-link', mustLogin, async (req, res) => {
     const lead = loadLead(req, res);
     if (!lead) return;
-    const ds = donateSettings();
-    if (!ds.url) return res.status(400).json({ error: 'עוד לא הוגדר קישור תרומה (בלשונית "תרומה וקישור")' });
+    const ds = { ...donateSettings() };
+    const withLink = req.body?.with_link !== false;
+    if (req.body?.subject !== undefined) ds.subject = String(req.body.subject).slice(0, 200);
+    if (req.body?.body !== undefined) ds.body = String(req.body.body).slice(0, 6000);
+    if (withLink && !ds.url) return res.status(400).json({ error: 'עוד לא הוגדר קישור תרומה (⚙ עוד ← תרומה ויעדים). אפשר לבטל את "לצרף כפתור לתרומה".' });
     if (!mailReady()) return res.status(400).json({ error: 'המייל של המערכת לא מחובר' });
     const email = clean(req.body?.email ?? lead.email, 200);
     if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'צריך כתובת מייל תקינה של התורם' });
@@ -1030,10 +1050,10 @@ export function telemarketingRouter({ mustLogin, events }) {
     const token = randomBytes(12).toString('base64url');
     const base = siteUrl(req);
     try {
-      await sendMailTo({ to: email, subject: fillText(ds.subject, lead, req.user) || 'קישור לתרומה', html: donorMailHtml(ds, lead, req.user, `${base}/t/${token}`, `${base}/t/${token}/o.gif`) });
+      await sendMailTo({ to: email, subject: fillText(ds.subject, lead, req.user) || 'אמא במשמרת', html: donorMailHtml(ds, lead, req.user, withLink ? `${base}/t/${token}` : null, `${base}/t/${token}/o.gif`) });
     } catch (e) { return res.status(500).json({ error: 'המייל לא נשלח: ' + e.message }); }
     db.prepare('INSERT INTO tm_links(token, lead_id, user_id, user_name, email) VALUES (?,?,?,?,?)').run(token, lead.id, req.user.id, req.user.name, email);
-    logLead(req.user, { ...lead, email }, 'שליחת קישור תרומה', `נשלח למייל ${email}`);
+    logLead(req.user, { ...lead, email }, withLink ? 'שליחת קישור תרומה' : 'שליחת מייל', `נשלח ל-${email}: "${String(fillText(ds.subject, lead, req.user)).slice(0, 80)}"`);
     emit();
     res.json({ ok: true, links: linksFor(lead.id) });
   });

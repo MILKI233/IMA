@@ -278,31 +278,43 @@
             <div id="lmExtra"></div>
         </div>
 
-        <div class="modal-section-head">תיעוד שיחה</div>
-        <div class="tm-callform">
-            <div class="tm-lbl">עם מי דיברת?</div>
-            <div class="tm-chips" id="cfWho"></div>
-            <input id="cfWhoOther" class="hidden">
-            <div class="tm-lbl">מה נאמר?</div>
-            <textarea id="cfSummary" rows="2" placeholder="מה סוכם?"></textarea>
-            <div class="tm-callform-row">
-                <label>סטטוס <select id="cfStatus"></select></label>
-                <label>מתי לחזור <input type="datetime-local" id="cfNext"></label>
-                <span class="tm-quick" id="cfQuick"></span>
-            </div>
+        <!-- פעולות על הליד -->
+        <div class="tm-actions" id="lmActions">
+            <button type="button" class="tm-act" id="actMail">✉️<span>מייל</span></button>
+            <a class="tm-act" id="actWa" href="#" target="_blank" rel="noopener">💬<span>וואטסאפ</span></a>
+            <button type="button" class="tm-act donate" id="lmDonate">💳<span>תרומה באשראי</span></button>
+            <button type="button" class="tm-act" id="actEdit">✏️<span>פרטים</span></button>
+        </div>
+
+        <!-- מייל מיידי -->
+        <div class="tm-mailbox hidden" id="lmMail">
+            <label class="tm-lbl">אל</label><input id="mlTo" dir="ltr" class="tm-wide-input" placeholder="name@example.com">
+            <label class="tm-lbl">נושא</label><input id="mlSubject" class="tm-wide-input">
+            <label class="tm-lbl">תוכן</label><textarea id="mlBody" rows="4" class="tm-textarea"></textarea>
+            <label class="tm-check"><input type="checkbox" id="mlLink" checked> לצרף כפתור לתרומה</label>
+            <div class="row"><button class="btn" id="mlSend">שליחה</button><button class="btn secondary" id="mlCancel">ביטול</button><span class="err-line" id="mlErr"></span></div>
+        </div>
+        <div class="tm-links" id="lmLinks"></div>
+
+        <!-- מה קרה -->
+        <div class="tm-lbl tm-big-lbl">מה קרה בשיחה?</div>
+        <div class="tm-outcomes" id="cfOutcomes"></div>
+        <select id="cfStatus" class="hidden"></select>
+        <div class="tm-callform hidden" id="cfMore">
             <div class="tm-callform-row tm-purchase hidden" id="cfPurchase">
                 <label>סכום (₪) <input type="number" id="cfAmount" min="0" step="1" inputmode="numeric"></label>
                 <label>כמה כרטיסים <input type="number" id="cfTickets" min="0" step="1" inputmode="numeric"></label>
             </div>
-            <div class="tm-donate-row">
-                <span class="tm-lbl">רוצה לתרום?</span>
-                <button type="button" class="tm-donate-btn" id="lmDonate">💳 תרומה באשראי</button>
-                <button type="button" class="btn secondary" id="lmSendLink">✉ קישור במייל</button>
+            <div class="tm-callform-row" id="cfWhen">
+                <label>מתי לחזור <input type="datetime-local" id="cfNext"></label>
+                <span class="tm-quick" id="cfQuick"></span>
             </div>
-            <div class="tm-links" id="lmLinks"></div>
-            <button class="btn" id="cfSave">שמירת השיחה</button>
-            <div class="err-line" id="cfErr"></div>
+            <textarea id="cfSummary" rows="2" placeholder="הערה (לא חובה)"></textarea>
+            <div class="tm-chips" id="cfWho"></div>
+            <input id="cfWhoOther" class="hidden">
+            <button class="btn" id="cfSave">שמירה</button>
         </div>
+        <div class="err-line" id="cfErr"></div>
 
         <div class="modal-section-head">היסטוריית שיחות</div>
         <div id="lmCalls" class="tm-calls"></div>

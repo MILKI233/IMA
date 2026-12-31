@@ -197,3 +197,19 @@ body.not-mgr #tmNav { display: none; }
 body.not-mgr main.c-main { padding-top: 18px; }
 #inboxBtn { display: none; }
 .tm-head-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+/* ---- כרטיס ליד: פעולות + "מה קרה" ---- */
+.tm-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; margin: 4px 0 12px; }
+.tm-act { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 10px 6px; border: 1px solid #e3e8ef; border-radius: 14px;
+    background: #fff; font: inherit; font-size: 1.35rem; cursor: pointer; text-decoration: none; color: #1d2a3a; }
+.tm-act span { font-size: .82rem; font-weight: 600; }
+.tm-act:hover, .tm-act.on { border-color: #111; background: #f6f7f9; }
+.tm-act.donate { background: #111; color: #fff; border-color: #111; }
+.tm-act.donate:hover { background: #333; }
+.tm-big-lbl { font-size: 1rem; font-weight: 700; color: #1d2a3a; margin: 6px 0 8px; }
+.tm-outcomes { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.tm-outcomes button { padding: 14px 10px; border-radius: 14px; border: 2px solid var(--st); background: #fff; color: #1d2a3a;
+    font: inherit; font-size: 1rem; font-weight: 700; cursor: pointer; }
+.tm-outcomes button:hover { background: color-mix(in srgb, var(--st) 10%, #fff); }
+.tm-outcomes button.on { background: var(--st); color: #fff; }
+.tm-mailbox { background: #f6f8fb; border-radius: 14px; padding: 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 4px; }
