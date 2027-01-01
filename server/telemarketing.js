@@ -149,10 +149,13 @@ for (const sql of ['ALTER TABLE tm_prefs ADD COLUMN login_token TEXT', 'ALTER TA
 export const TM_PERMS = [
   ['mail', '✉️ שליחת מייל'], ['whatsapp', '💬 וואטסאפ'], ['donate', '💳 תרומה באשראי'], ['edit', '✏️ עריכת פרטי ליד'],
   ['history', '🕓 היסטוריית שיחות'], ['board', '🎯 יעדים ולוח התקדמות'], ['search', '🔍 חיפוש ברשימה'], ['due', '⏰ "לחזור עד היום"'],
+  // לשוניות ניהול — כבויות כברירת מחדל; פותחים לטלפנית אחראית שצריכה אותן
+  ['dist', 'חלוקת לידים', 'sec'], ['msgs', 'הודעות', 'sec'], ['summary', 'סיכום', 'sec'], ['import', 'ייבוא אקסל', 'sec'],
+  ['donate', 'תרומה ויעדים', 'sec'], ['settings', 'קבוצות', 'sec'], ['log', 'יומן שינויים', 'sec'],
 ];
 const TEAM_ROLE = 'טלפנית';
 function permDefaults() {
-  const d = Object.fromEntries(TM_PERMS.map(([k]) => [k, true]));
+  const d = Object.fromEntries(TM_PERMS.map(([k, , group]) => [k, group !== 'sec']));
   try { Object.assign(d, JSON.parse(getSetting('tm_perm_defaults') || '{}')); } catch { /* ברירת מחדל */ }
   return d;
 }
@@ -435,6 +438,10 @@ const LEAD_SELECT = `
 export function telemarketingRouter({ mustLogin, events }) {
   const router = express.Router();
   const canManage = (req) => hasFeature(req.user.role, 'telemarketing_manage');
+  // לשונית ניהול שהמנהלת פתחה לטלפנית מסוימת (בלשונית "צוות")
+  const canSec = (req, sec) => canManage(req) || !!permsFor(req.user)[sec];
+  const mustSec = (sec) => (req, res, next) =>
+    canSec(req, sec) ? next() : res.status(403).json({ error: 'אין לך הרשאה לאזור הזה' });
   const mustTmManage = (req, res, next) =>
     canManage(req) ? next() : res.status(403).json({ error: 'פעולה זו מיועדת לניהול הטלפנות בלבד' });
   const emit = () => events?.emit('tm.update');
@@ -465,7 +472,7 @@ export function telemarketingRouter({ mustLogin, events }) {
       canManage: canManage(req),
       groups: db.prepare('SELECT * FROM tm_groups ORDER BY active DESC, sort, id').all(),
       statuses: db.prepare('SELECT * FROM tm_statuses ORDER BY active DESC, sort, id').all(),
-      telephonists: canManage(req) ? telephonists() : [],
+      telephonists: ['dist', 'msgs', 'summary', 'import'].some((k) => canSec(req, k)) ? telephonists() : [],
       fields: TM_FIELDS.map(({ key, label }) => ({ key, label })),
       script: readScript(),
       donateUrl: donateSettings().url,
@@ -718,7 +725,7 @@ export function telemarketingRouter({ mustLogin, events }) {
   });
 
   // שלב 1 בייבוא: קריאת הקובץ והחזרת הכותרות + ניחוש מיפוי, בלי לשמור כלום
-  router.post('/import/preview', mustLogin, mustTmManage, (req, res) => {
+  router.post('/import/preview', mustLogin, mustSec('import'), (req, res) => {
     let parsed;
     try { parsed = parseSheet(req.body?.data || ''); }
     catch { return res.status(400).json({ error: 'לא ניתן לקרוא את הקובץ — יש להעלות אקסל (xlsx/xls/csv) תקין' }); }
@@ -727,7 +734,7 @@ export function telemarketingRouter({ mustLogin, events }) {
   });
 
   // שלב 2: שמירה. כפילות מזוהה לפי טלפון — ליד קיים לא נדרס, רק שדות ריקים בו מתמלאים.
-  router.post('/import/commit', mustLogin, mustTmManage, (req, res) => {
+  router.post('/import/commit', mustLogin, mustSec('import'), (req, res) => {
     let parsed;
     try { parsed = parseSheet(req.body?.data || ''); }
     catch { return res.status(400).json({ error: 'לא ניתן לקרוא את הקובץ' }); }
@@ -804,7 +811,7 @@ export function telemarketingRouter({ mustLogin, events }) {
     res.json({ added, updated, skipped, total: parsed.rows.length, unknownGroup, unknownGroupNames: [...unknownGroupNames].slice(0, 10) });
   });
 
-  router.get('/imports', mustLogin, mustTmManage, (req, res) => {
+  router.get('/imports', mustLogin, mustSec('import'), (req, res) => {
     res.json(db.prepare('SELECT * FROM tm_imports ORDER BY id DESC LIMIT 50').all());
   });
 
@@ -816,7 +823,7 @@ export function telemarketingRouter({ mustLogin, events }) {
     if (g) { args.push(Number(g)); return ' AND l.group_id = ?'; }
     return '';
   };
-  router.get('/distribution', mustLogin, mustTmManage, (req, res) => {
+  router.get('/distribution', mustLogin, mustSec('dist'), (req, res) => {
     const people = telephonists().map((u) => ({
       ...u,
       ...db.prepare(`SELECT COUNT(*) total,
@@ -837,7 +844,7 @@ export function telemarketingRouter({ mustLogin, events }) {
   });
 
   // חלוקה לפי כמות: לכל טלפנית כמה לידים ומאיזו קבוצה. נלקחים מהמאגר לפי סדר הייבוא.
-  router.post('/distribute', mustLogin, mustTmManage, (req, res) => {
+  router.post('/distribute', mustLogin, mustSec('dist'), (req, res) => {
     const alloc = (req.body?.allocations || [])
       .map((a) => ({ user_id: Number(a.user_id), count: Math.max(0, Math.floor(Number(a.count) || 0)), group: a.group ?? '' }))
       .filter((a) => a.user_id && a.count > 0);
@@ -864,7 +871,7 @@ export function telemarketingRouter({ mustLogin, events }) {
   });
 
   // העברה: לידים פתוחים של טלפנית אחת — חזרה למאגר או לטלפנית אחרת
-  router.post('/transfer', mustLogin, mustTmManage, (req, res) => {
+  router.post('/transfer', mustLogin, mustSec('dist'), (req, res) => {
     const from = Number(req.body?.from_user_id);
     const to = req.body?.to_user_id ? Number(req.body.to_user_id) : null;
     const scope = req.body?.scope === 'open' ? 'open' : 'untouched';
@@ -905,7 +912,7 @@ export function telemarketingRouter({ mustLogin, events }) {
       FROM users u LEFT JOIN tm_prefs p ON p.user_id = u.id WHERE u.active = 1 ORDER BY u.name`).all()
       .filter((r) => r.leads || r.calls || tIds.has(r.id));
   };
-  router.get('/summary.xlsx', mustLogin, mustTmManage, (req, res) => {
+  router.get('/summary.xlsx', mustLogin, mustSec('summary'), (req, res) => {
     const rows = summaryRows();
     const data = rows.map((r) => ({
       'טלפנית': r.name, 'לידים אצלה': r.leads, 'עוד לא דיברה איתם': r.untouched, 'שיחות': r.calls, 'שיחות היום': r.calls_today,
@@ -917,7 +924,7 @@ export function telemarketingRouter({ mustLogin, events }) {
     }
     sendXlsx(res, 'סיכום לפי טלפנית', data, 'סיכום לפי טלפנית');
   });
-  router.get('/summary', mustLogin, mustTmManage, (req, res) => {
+  router.get('/summary', mustLogin, mustSec('summary'), (req, res) => {
     const rows = summaryRows();
     const byStatus = db.prepare(`SELECT s.id, s.name, s.color, COUNT(l.id) c FROM tm_statuses s
       LEFT JOIN tm_leads l ON l.status_id = s.id GROUP BY s.id ORDER BY s.sort, s.id`).all();
@@ -969,14 +976,14 @@ export function telemarketingRouter({ mustLogin, events }) {
     return db.prepare(`SELECT h.*, l.phone FROM tm_history h LEFT JOIN tm_leads l ON l.id = h.lead_id
       ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY h.id DESC LIMIT 5000`).all(...a);
   }
-  router.get('/history', mustLogin, mustTmManage, (req, res) => {
+  router.get('/history', mustLogin, mustSec('log'), (req, res) => {
     res.json({
       rows: historyRows(req),
       users: db.prepare('SELECT DISTINCT user_name FROM tm_history WHERE user_name IS NOT NULL ORDER BY user_name').all().map((r) => r.user_name),
       actions: db.prepare('SELECT DISTINCT action FROM tm_history ORDER BY action').all().map((r) => r.action),
     });
   });
-  router.get('/history.xlsx', mustLogin, mustTmManage, (req, res) => {
+  router.get('/history.xlsx', mustLogin, mustSec('log'), (req, res) => {
     const data = historyRows(req).map((h) => ({
       'תאריך ושעה': shortDT(h.at), 'מי עשתה': h.user_name || '', 'פעולה': h.action, 'ליד': h.lead_name || '',
       'טלפון': h.phone || '', 'מה השתנה': h.details || '',
@@ -986,7 +993,7 @@ export function telemarketingRouter({ mustLogin, events }) {
 
   // ---- ניהול רשימות: קבוצות וסטטוסים ----
   for (const [path, table, label] of [['groups', 'tm_groups', 'קבוצה'], ['statuses', 'tm_statuses', 'סטטוס']]) {
-    router.post(`/${path}`, mustLogin, mustTmManage, (req, res) => {
+    router.post(`/${path}`, mustLogin, mustSec('settings'), (req, res) => {
       const name = clean(req.body?.name, 60);
       if (!name) return res.status(400).json({ error: `יש להזין שם ${label}` });
       if (db.prepare(`SELECT 1 FROM ${table} WHERE name = ?`).get(name)) return res.status(409).json({ error: `${label} בשם הזה כבר קיים/ת` });
@@ -998,7 +1005,7 @@ export function telemarketingRouter({ mustLogin, events }) {
       emit();
       res.json({ id: r.lastInsertRowid });
     });
-    router.patch(`/${path}/:id`, mustLogin, mustTmManage, (req, res) => {
+    router.patch(`/${path}/:id`, mustLogin, mustSec('settings'), (req, res) => {
       const row = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(req.params.id);
       if (!row) return res.status(404).json({ error: `${label} לא נמצא/ה` });
       const b = req.body || {};
@@ -1038,7 +1045,7 @@ export function telemarketingRouter({ mustLogin, events }) {
   });
 
   // ---- תזכורת בוקר ----
-  router.put('/prefs/:userId', mustLogin, mustTmManage, (req, res) => {
+  router.put('/prefs/:userId', mustLogin, mustSec('summary'), (req, res) => {
     const uid = Number(req.params.userId);
     if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(uid)) return res.status(404).json({ error: 'המשתמשת לא נמצאה' });
     const email = clean(req.body?.email, 200);
@@ -1052,7 +1059,7 @@ export function telemarketingRouter({ mustLogin, events }) {
     res.json({ ok: true });
   });
 
-  router.put('/reminder', mustLogin, mustTmManage, (req, res) => {
+  router.put('/reminder', mustLogin, mustSec('summary'), (req, res) => {
     if (req.body?.on !== undefined) setSetting('tm_reminder_on', req.body.on ? '1' : '0');
     if (req.body?.hour !== undefined) {
       const h = Math.round(Number(req.body.hour));
@@ -1063,7 +1070,7 @@ export function telemarketingRouter({ mustLogin, events }) {
   });
 
   // שליחה עכשיו — לבדיקה. only = מזהה טלפנית אחת (אחרת לכולן)
-  router.post('/reminder/send-now', mustLogin, mustTmManage, async (req, res) => {
+  router.post('/reminder/send-now', mustLogin, mustSec('summary'), async (req, res) => {
     try { res.json(await sendTmReminders({ only: req.body?.only ? Number(req.body.only) : null, siteUrl: siteUrl(req) })); }
     catch (e) { res.status(500).json({ error: e.message }); }
   });
@@ -1141,8 +1148,8 @@ export function telemarketingRouter({ mustLogin, events }) {
   // ================= תרומה באשראי, קישור במייל, הודעות מהמנהלת, לוח התקדמות =================
 
   // הגדרות התרומה: קישור חיצוני של חברת הסליקה + נוסח המייל לתורם
-  router.get('/donate-settings', mustLogin, mustTmManage, (req, res) => res.json({ ...donateSettings(), mailReady: mailReady(), provider: mailProvider(), from: mailReady() ? mailFrom() : '', mailError: mailSetupError() }));
-  router.put('/donate-settings', mustLogin, mustTmManage, (req, res) => {
+  router.get('/donate-settings', mustLogin, mustSec('donate'), (req, res) => res.json({ ...donateSettings(), mailReady: mailReady(), provider: mailProvider(), from: mailReady() ? mailFrom() : '', mailError: mailSetupError() }));
+  router.put('/donate-settings', mustLogin, mustSec('donate'), (req, res) => {
     const b = req.body || {};
     const url = String(b.url ?? '').trim().slice(0, 2000);
     if (url && !/^https:\/\//i.test(url)) return res.status(400).json({ error: 'הקישור צריך להתחיל ב-https://' });
@@ -1225,7 +1232,7 @@ export function telemarketingRouter({ mustLogin, events }) {
   });
 
   // יעדים ללוח ההתקדמות
-  router.put('/goals', mustLogin, mustTmManage, (req, res) => {
+  router.put('/goals', mustLogin, mustSec('donate'), (req, res) => {
     const n = (v) => Math.max(0, Math.round(Number(v) || 0));
     const b = req.body || {};
     const before = goals();
@@ -1235,7 +1242,7 @@ export function telemarketingRouter({ mustLogin, events }) {
   });
 
   // ---- הודעות ומשימות מהמנהלת ----
-  router.get('/messages', mustLogin, mustTmManage, (req, res) => {
+  router.get('/messages', mustLogin, mustSec('msgs'), (req, res) => {
     const people = telephonists();
     const rows = db.prepare(`SELECT m.*, u.name AS target_name FROM tm_messages m LEFT JOIN users u ON u.id = m.target_user_id
       WHERE m.archived = 0 ORDER BY m.id DESC LIMIT 100`).all();
@@ -1248,7 +1255,7 @@ export function telemarketingRouter({ mustLogin, events }) {
       return { ...m, people: list };
     }), mailReady: mailReady() });
   });
-  router.post('/messages', mustLogin, mustTmManage, async (req, res) => {
+  router.post('/messages', mustLogin, mustSec('msgs'), async (req, res) => {
     const b = req.body || {};
     const body = clean(b.body, 3000);
     if (!body) return res.status(400).json({ error: 'צריך לכתוב את ההודעה' });
@@ -1276,7 +1283,7 @@ export function telemarketingRouter({ mustLogin, events }) {
     }
     res.json({ ok: true, id: r.lastInsertRowid, mailed, mailErrors });
   });
-  router.delete('/messages/:id', mustLogin, mustTmManage, (req, res) => {
+  router.delete('/messages/:id', mustLogin, mustSec('msgs'), (req, res) => {
     db.prepare('UPDATE tm_messages SET archived = 1 WHERE id = ?').run(Number(req.params.id));
     audit(req.user.name, 'tm.message.archive', 'tm_messages', Number(req.params.id), null, null);
     res.json({ ok: true });

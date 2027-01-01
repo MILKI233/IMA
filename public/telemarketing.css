@@ -249,3 +249,15 @@ body.no-board.has-board { padding-bottom: 0; }
 .tm-perm-table th.c, .tm-perm-table td.c { text-align: center; font-size: .82rem; }
 .tm-perm-table td.c input { width: 18px; height: 18px; cursor: pointer; }
 .tm-perm-table tr.defaults { background: #faf5ff; }
+/* ---- לשוניות ניהול שנפתחו לטלפנית ---- */
+body.not-mgr.has-sec #tmNav { display: flex; }
+body.not-mgr.has-sec main.c-main { padding-top: 0; }
+body.sec-dist #tmNav [data-tab=dist], body.sec-msgs #tmNav [data-tab=msgs], body.sec-summary #tmNav [data-tab=summary],
+body.has-more #tmNav [data-group=more] { display: inline-block !important; }
+body.not-mgr.has-more #tmSubNav:not(.hidden) { display: flex !important; }
+body.not-mgr #tmSubNav button { display: none; }
+body.sec-import #tmSubNav [data-tab=import], body.sec-donate #tmSubNav [data-tab=donate],
+body.sec-settings #tmSubNav [data-tab=settings], body.sec-history #tmSubNav [data-tab=history] { display: inline-block !important; }
+.tm-perm-table .sec { background: #fdf4ff; }
+.tm-perm-table tr.grp th { font-size: .78rem; color: #6b7a90; text-align: center; border-bottom: 1px solid #eee; }
+body.sec-donate .gp-edit { display: flex !important; }

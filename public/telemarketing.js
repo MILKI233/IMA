@@ -1052,9 +1052,18 @@ async function saveGoals() {
 }
 
 /* ---------- הרשאות: מה הטלפנית רואה ---------- */
+const SEC_TAB = { dist: 'dist', msgs: 'msgs', summary: 'summary', import: 'import', donate: 'donate', settings: 'settings', log: 'history' };
+const MORE_SECS = ['import', 'donate', 'settings', 'log'];
 function applyPerms() {
     const p = META.perms || {};
     for (const k of Object.keys(p)) document.body.classList.toggle('no-' + k, !p[k]);
+    // טלפנית שהמנהלת פתחה לה לשוניות ניהול רואה רק אותן
+    const secs = META.canManage ? [] : Object.keys(SEC_TAB).filter((k) => p[k]);
+    for (const k of Object.keys(SEC_TAB)) document.body.classList.toggle('sec-' + SEC_TAB[k], secs.includes(k));
+    document.body.classList.toggle('has-sec', secs.length > 0);
+    const more = MORE_SECS.filter((k) => META.canManage || secs.includes(k));
+    document.body.classList.toggle('has-more', !META.canManage && more.length > 0);
+    if (more.length) $('#tmNav [data-group=more]').dataset.tab = SEC_TAB[more[0]];
     if (!p.due) $('#fDue').checked = false;
     if (!p.search) $('#fQ').value = '';
 }
@@ -1105,8 +1114,10 @@ async function loadTeam() {
 }
 function renderPermTable() {
     const L = TEAM.permList;
-    const cells = (perms, attr) => L.map(([k]) => `<td class="c"><input type="checkbox" ${attr} data-k="${k}" ${perms[k] ? 'checked' : ''}></td>`).join('');
-    $('#permTable').innerHTML = `<thead><tr><th></th>${L.map(([, label]) => `<th class="c">${esc(label)}</th>`).join('')}</tr></thead><tbody>
+    const nBtn = L.filter((x) => x[2] !== 'sec').length;
+    const cells = (perms, attr) => L.map(([k, , g]) => `<td class="c ${g === 'sec' ? 'sec' : ''}"><input type="checkbox" ${attr} data-k="${k}" ${perms[k] ? 'checked' : ''}></td>`).join('');
+    $('#permTable').innerHTML = `<thead><tr class="grp"><th></th><th colspan="${nBtn}">כפתורים בכרטיס ובמסך</th><th colspan="${L.length - nBtn}" class="sec">לשוניות ניהול</th></tr>
+        <tr><th></th>${L.map(([, label, g]) => `<th class="c ${g === 'sec' ? 'sec' : ''}">${esc(label)}</th>`).join('')}</tr></thead><tbody>
         <tr class="defaults"><td><b>טלפנית חדשה</b></td>${cells(TEAM.defaults, 'data-def="1"')}</tr>
         ${TEAM.rows.filter((u) => u.active).map((u) => `<tr data-id="${u.id}"><td>${esc(u.name)}</td>${cells(u.perms, '')}</tr>`).join('')}</tbody>`;
     $('#permTable').querySelectorAll('input[type=checkbox]').forEach((cb) => cb.onchange = async () => {
